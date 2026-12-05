@@ -29,16 +29,25 @@
 - OIDC 엔드포인트·토큰 발급·검증은 전부 직접 구현
 - ~~회원 기능은 better-auth 유지~~ → **2026-10-19 better-auth 전부 제거** (서버·web·DB 테이블). DB 에는 `user` 테이블만 남김
 - ⚠️ 단계 4(/authorize)는 "로그인한 사용자"가 필요하다 → ~~단계 4 전에 최소 로그인/세션을 당겨서 만든다~~ **2026-10-20 학습자 결정: 당겨오지 않음.** 로그인/세션은 Phase 2 에서. 단계 4 ③ 에서 **env `DEV_LOGIN_USER_ID` 로 개발용 사용자를 "로그인한 사람"으로 대신**(2026-10-26 결정, 없으면 미로그인 → 운영 사고 방지·테스트 용이). Phase 2 에서 그 함수 안만 진짜 세션으로 교체
+  - **2026-12-05 학습자 결정 변경: 로그인/세션을 단계 9(logout) 와 같이 지금 구현.** logout 이 지울 IdP 세션 쿠키가 있어야 해서. 방식은 아래 Phase 2 의 기존 결정(JWT 쿠키, 화면은 `apps/auth/web`) 그대로
 
 ### Phase 2 — 회원/세션까지 직접 구현
 - 비밀번호 해싱, 세션 쿠키, 이메일 인증, 재설정 등 직접 구현
-  - 2026-11-24 학습자 결정: IdP 로그인 상태는 **JWT 를 쿠키에 담는 방식** (아몬드영과 같게). 테스트는 그 쿠키를 `.set('Cookie', ...)` 로 실어 보내면 됨
+  - ~~2026-11-24 학습자 결정: IdP 로그인 상태는 **JWT 를 쿠키에 담는 방식** (아몬드영과 같게).~~ → 2026-12-05 서버 세션(B1)으로 변경(아래). 테스트는 그 쿠키를 `.set('Cookie', ...)` 로 실어 보내면 됨
 - **better-auth 제거로 같이 사라져서 다시 만들어야 하는 것**:
   - [ ] 로그인/세션 (~~단계 4 선행 조건~~ 2026-10-20 Phase 2 로 유지). 기존 비밀번호 해시(`account` 테이블)는 버림 → 회원 다시 가입
     - 세션이 생기면 바꿀 곳 3개: `CurrentUserReader.getCurrentUser` 안, `/authorize` 미로그인 처리(지금 임시 `error=login_required` 302 → 로그인 화면 redirect 후 4번 복귀. `login_required` 는 `prompt=none` 전용으로 남김), `/authorize` 의 `authTime`(지금 임시 `new Date()` → 세션의 로그인 시각)
     - 로그인 흐름은 `apps/auth/web` 에 만든다 (2026-10-31 방향). `/authorize` 와 code 발급은 Nest 에 그대로 둔다:
       Nest `/authorize`(미로그인) → web 로그인 화면 → 로그인 성공·세션 쿠키 → Nest `/authorize` 복귀 → Manager 로 code 발급 → RP 로 302.
       내부 발급 API(`issue-code`)는 만들지 않으므로 code 발급에는 `@Body()` DTO 가 필요 없고, DTO 는 로그인 요청(이메일·비밀번호)에 쓴다
+  - 2026-12-05 학습자 결정 (로그인 설계):
+    - 로그인 수단 저장은 **나눔(B2, Keycloak·Supabase 방식)**: 비밀번호 = `user.password_hash` 컬럼(소셜 전용 가입자는 null. OTP·패스키가 늘면 `credential` 테이블로 옮기거나 별도 테이블 추가 — 접근을 Reader/Repository 한 곳으로 모아 둘 것), 소셜 연결 = `identity` 테이블(`user_id` FK cascade, `provider`, `provider_user_id`, UNIQUE(provider, provider_user_id)) — **identity brokering(카카오 등은 RP 가 아니라 IdP 에 붙임) 대비로 지금 같이 생성**
+    - 해시 = **argon2id**(OWASP 1순위, PHC 2015 우승, RFC 9106). bcrypt 는 OWASP 가 "레거시용"으로 분류 + 72바이트 잘림. client_secret(랜덤 32바이트)과 달리 사람 비밀번호는 엔트로피가 낮아 GPU 대입이 실제 위협 → memory-hard 가 의미 있음. 파라미터는 **Node `argon2` 기본값(64MiB·t=3·p=4, RFC 9106 2순위)** — 국룰(라이브러리 기본값). OWASP 최소는 19MiB·t=2·p=1. Node 는 libuv 스레드풀(기본 4)에서 해시 → 몰리면 메모리 대신 대기열이 길어짐(같은 풀을 fs·crypto·dns 도 씀). 해시 문자열에 파라미터가 들어가므로 나중에 바꾸고 로그인 때 재해시 가능. Docker 네이티브 빌드 확인 필요
+  - 2026-12-05 학습자 결정 변경: IdP 세션 = **서버 세션(B1)** (2026-11-24 "JWT 를 쿠키에" 대체). 쿠키 `HttpOnly; Secure; SameSite=Lax` 에 랜덤 원문, DB `session` 테이블(`id`=나중 id_token `sid`, `token_hash`, `user_id`, `auth_time`, `expires_at`, `revoked_at`)엔 해시만. `/authorize` 는 쿠키 → 해시 → 행 조회 → user 조회(없음·밴이면 미로그인). `end_session`·밴 = 행 폐기 → **즉시** 끊김. 로그인 성공 때마다 **새 행·새 쿠키**(세션 고정 방지), 매 사용 rotation 은 없음(쿠키는 IdP 도메인·HttpOnly 라 노출 경로 적음)
+    - 토론: 처음 A(JWT 만) → B2(짧은 JWT + refresh, 아몬드영 auth-web 형, 학습자에게 익숙) 고민 → B1. 근거: IdP 세션은 RP 로그인 때만 확인(하루 몇 번)이라 JWT 로 아낄 DB 조회가 작고, `/authorize` 는 이미 client·user·동의 조회 + code INSERT 를 함. 몰릴 때 병목은 세션 조회가 아니라 argon2. RP 세션은 요청이 많으니 access/refresh 가 맞음(RP 레포 몫). better-auth 도 B1(`session` 테이블, 단 토큰 원문 저장·`auth_time` 없음) + 옵션 cookieCache(짧은 서명 쿠키로 DB 조회 생략) — 부하가 문제되면 B2 로 갈아엎지 말고 이 캐시만 얹기
+    - 범위: **회원가입까지 이번에**(이메일 인증은 제외, Phase 2 의 이메일 인증/OTP 항목으로). `user` 테이블 정리(admin 플러그인 잔재)도 이번에
+    - **수명(L-4): 안 쓰면 7일 뒤 만료(쓰면 연장, sliding), 써도 로그인(`auth_time`) 후 30일 지나면 만료(절대 상한).** 연장 UPDATE 는 마지막 연장 후 하루 이상 지났을 때만(better-auth `updateAge` 와 같음)
+  - [ ] 로그인 rate limit — 2026-12-05 보류(학습자: 아직 필요 없음). 알려진 빈틈: 비밀번호 대입·argon2 를 이용한 DoS. 할 때: IP 별(`@nestjs/throttler`, 예 1분 10번) + 계정별 실패 카운트(실패만 세고 성공 시 초기화, 영구 잠금 대신 지연·CAPTCHA). 아몬드영도 signin 엔 없음(인증번호 발송에만 ThrottlerGuard)
   - [ ] `user` 테이블 재설계 — 로그인 만들 때 같이 (비밀번호 해시 컬럼 추가, admin 플러그인 잔재 `role`/`banned`/`ban_reason`/`ban_expires` 정리). 단계 3 은 user 를 안 쓰므로 그 전엔 손대지 않음
   - [ ] 전역 인증 가드 + `@AllowAnonymous()` (짝으로 같이). **지금은 가드가 없어서 모든 API 가 공개**
   - [ ] web 화면: 로그인·회원가입·비밀번호 재설정·계정·동의 (git 히스토리 `9fd9858` 에 이전 UI 있음)
@@ -46,12 +55,13 @@
   - [ ] 이메일 인증/OTP (`lib/mailer.ts`, `packages/email` 은 남겨둠)
   - [ ] RP 등록 스크립트 (`seed-oauth-client.ts` 삭제됨 → 단계 4 의 `oidc_client` 로 대체)
 - **OIDC 운영 기능** (Phase 1 로 id_token 을 실제 발급해 본 뒤):
+  - [ ] `POST /revoke` (RFC 7009) + discovery `revocation_endpoint` — RP 가 자기 refresh token 을 폐기하는 문. 2026-12-05 보류: 계획된 RP(shop·다이어리)가 IdP 토큰을 안 들면 불필요. RP 가 IdP refresh token 을 들게 되면(IdP 토큰으로 API 호출, 또는 갱신 때 IdP 에 밴 여부 확인) 구현
   - [ ] 서명키 교체(rotation) — 새 키 비활성 추가 → RP 캐시 갱신 대기 → 활성 전환 → 옛 키는 토큰 만료 후 삭제. 준비된 것: /jwks 가 옛 키 포함, `active` 기본값 false (2026-10-20 단계 3)
 
 ### 범위 밖 (YAGNI)
 - Implicit / Hybrid flow (보안상 비권장, 학습 가치 낮음)
 - Dynamic Client Registration
-- Front-channel / Back-channel logout (필요해지면 추가)
+- Front-channel / Back-channel logout (필요해지면 추가 — 2026-12-05: IdP 통밴을 RP 세션에 즉시 반영해야 할 때의 해법으로 지정)
 - `private_key_jwt` client 인증 (`client_secret_basic` 만)
 
 ## 3. 기술 결정
@@ -160,6 +170,8 @@ RP:              id_token 검증(JWKS) → nonce 확인 → sub 로 RP 자체 �
 - [x] `offline_access` scope 일 때만 refresh token 발급 (e2e refresh 1·2, 2026-11-26)
 - [x] `grant_type=refresh_token`: rotation (쓸 때마다 새로 발급, 옛 것 폐기), 재사용 감지 시 계열 전체 폐기 (e2e refresh 3~7, 2026-12-05)
 - [ ] RP-Initiated Logout (`end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` 등록값 일치)
+  - 2026-12-05 결정: 만료된 `id_token_hint` 도 서명만 맞으면 수락(9-7). 로그아웃은 **IdP 세션만 종료, refresh token 은 폐기 안 함**(9-8, 스펙·업계 표준). hint 없으면 확인 화면(9-6). `state` 그대로 돌려줌
+  - 세션 쿠키가 있어야 의미가 있으므로 **로그인 + 세션을 이번에 같이 구현**(아래 §2 결정 변경)
 - 스펙: RFC 6749 §6, RFC 9700(OAuth 2.0 Security BCP), OIDC RP-Initiated Logout 1.0
 
 ### 단계 10 — better-auth 제거 ✅ (2026-10-19 앞당겨 완료)
@@ -180,7 +192,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 
 ## 7. 진행 상태
 
-- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료, e2e refresh 1~7 초록. 다음 RP-Initiated Logout) (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
+- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료, e2e refresh 1~7 초록. 다음 로그인/세션 + RP-Initiated Logout, 설계 토론 중) (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
 - 학습 브랜치: `feature/oidc` (별도 브랜치 없이 진행)
 
 | 단계 | 상태 |
@@ -194,7 +206,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 | 6 PKCE | ✅ 완료 (2026-11-14, e2e 8·9 + 확인 질문 6-1·6-2) |
 | 7 userinfo | ✅ 완료 (2026-11-21, e2e 10~18) → [stages/stage-7-userinfo.md](stages/stage-7-userinfo.md) |
 | 8 consent | ✅ 완료 (2026-11-24, e2e consent 1~13 + 손 확인, 철회 화면은 Phase 2) → [stages/stage-8-consent.md](stages/stage-8-consent.md) |
-| 9 refresh/logout | 🔄 진행 중 (발급·rotation·재사용 감지 ✅, logout 남음) |
+| 9 refresh/logout | 🔄 진행 중 (발급·rotation·재사용 감지 ✅, logout 설계 중 — 로그인/세션 같이) |
 | 10 better-auth 제거 | ✅ (2026-10-19, 앞당김) |
 
 ## 8. 학습 로그
@@ -288,6 +300,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 - 2026-11-23: 단계 8 동의 화면(web `/consent`) — 멘토 초안 → 학습자가 디자인 반복(넷플릭스 틀 + NOOKBOX 버튼). 짚은 것: 팝업이든 전체 탭이든 IdP 페이지는 하나(창을 여는 건 RP), `use()` = 클라이언트 컴포넌트의 await, `push` 로 state 배열을 고치면 화면이 안 바뀜(같은 참조) → 새 배열, `useTransition`, 누른 버튼에만 스피너, `spinnerOnly` prop + JSDoc(호버 설명은 prop 에), 에러를 지웠다 다시 띄우면 레이아웃 시프트, `break-keep`(한글 단어 중간 줄바꿈 방지), `role="alert"`, `key` 를 바꿔 애니메이션 재생, `motion-safe:`. 이메일 필수 여부: 식별은 `sub` 로 충분, email 은 선택. 손 확인 3개 통과(허용 → code / 재요청 → 건너뜀 / 거부 → access_denied, 개발용 client `dev-consent`). 거부도 서명 확인하는 이유 = 오픈 리다이렉트 방지. 발견: 로컬 env 포트 3001/3011 불일치.
 - 2026-11-24: 단계 8 동의 철회 — 설계는 학습자 답(DELETE, Origin 은 IdP web 만, 항상 204), e2e 11 학습자·12·13 멘토, 구현은 학습자(Repository → Manager → Service → Controller). 짚은 것: Origin 검사를 `origin && ...` 로 쓰면 헤더 없는 요청이 통과 → POST consent 와 같이 `new URL(env.WEB_URL).origin` 완전 일치. `@Res()` 를 쓰면 `@HttpCode` 무시·직접 `send()` 필요(`passthrough: true` 면 데코레이터 가능) → 이 컨트롤러는 `res` 로 통일. 에러 이름은 같은 상황이면 API 끼리 맞추기(`access_denied`·`login_required`). 단계 8 완료.
 - 2026-12-05: **학습 방식 변경**(§1, 멘토 구현 + 학습자 리뷰·토론). 단계 9 `grant_type=refresh_token` — 설계는 학습자 답(9-4)을 바탕으로, 구현은 멘토. `used_at` 컬럼 추가(0014, 학습자 선택: revoked 만으론 "교환돼서 죽음" vs "폐기돼서 죽음" 구분 불가). 검사 순서: 존재 → client 일치 → 이미 씀(계열 폐기) → 폐기됨 → 만료 → 원자적 사용 처리(0행이면 재사용으로 보고 계열 폐기) → 같은 family 로 재발급. 응답에 id_token 은 안 줌(선택 사항, auth_time 없음). 설계 변경: 동의 확인을 refresh 시점 대신 **철회 시점에 토큰 폐기**로(skipConsent client 는 동의 행이 없어 e2e 7 을 못 막음) → `deleteConsentAndRevokeTokens` 로 동의 삭제 + 토큰 폐기를 한 트랜잭션에 묶어 "동의만 지우는" 길을 없앰. lint: transaction 콜백 안 `this.db` 금지(`no-restricted-syntax`). `Tx` 타입(`Parameters<Parameters<Database['transaction']>[0]>[0]`, 아몬드영 `TxFor` 와 같은 방식) 추가. 리뷰에서 짚은 것: `Date.now()` 는 UTC epoch ms 라 시간대 무관 + 발급·비교가 같은 앱 시계, `returning()` 은 PK 조건이라 0 또는 1행 → `const [row]` + `!!row` 로 정리(`markCodeUsed` 도), "원자적" = 확인과 변경을 조건부 UPDATE 한 번으로, `!client?.skipConsent` 진리표, tx 전파 방식 3가지(인자 전달 / CLS 데코레이터 / withTx).
+- 2026-12-05 (2): 단계 9 logout 설계 토론. 확인 질문 9-5 ❌(오픈 리다이렉트), 9-6 △(logout CSRF), 9-7 ❌(만료 hint 수락), 9-8 △. 결정: 로그아웃은 세션만 종료·토큰 폐기 안 함(표준 조사: OIDC Back-Channel §2.7, Keycloak·Auth0·Okta·node-oidc-provider), `/revoke` 는 Phase 2 보류, **로그인/세션을 지금 같이 구현**(2026-10-20 결정 뒤집음). 비교: 아몬드영 `endSession` 은 IdP 세션 쿠키로 사용자 식별 후 `revokeAllUserTokens`(1st party 일괄), storefront 는 IdP 토큰을 쿠키에 들고 user-service 호출, clip 은 `sub` 로 계정 upsert 후 자체 JWT(소셜 로그인 형) + 로그아웃 때 IdP refresh revoke. 짚은 것: 1st/3rd party(누가 RP 를 운영하나), 세션 두 층(IdP 세션 하나 + RP 세션 각자), RP 회원 매칭은 email 이 아니라 `sub`. 이어서: RP 자체 토큰(access JWT + refresh 랜덤, 보통 테이블 필요 — 웹 RP 는 서버 세션이 더 단순) vs IdP 토큰 구분. **IdP 는 자기가 발급한 것만 끊을 수 있다** → IdP 에서 사용자를 밴해도 RP 자체 세션은 RP 만료까지 유지. 메우는 법: Back-Channel Logout(즉시) / **RP 가 자기 세션 갱신 때 IdP refresh token 으로 IdP 에 확인**(거절이면 RP 세션도 종료) / RP 세션 짧게. → "자체 JWT 만 쓰는 RP 는 IdP refresh token 불필요" 는 **IdP 밴·폐기를 RP 에 반영할 필요가 없을 때만** 맞음. 밴은 두 층: IdP(계정 전체) vs RP 관리자(그 서비스만, RP 자체 관리 화면·테이블). **학습자 결정: RP 는 갱신 때 IdP 에 확인 안 함**(소셜 로그인 국룰). IdP 통밴의 즉시 반영이 필요해지면 Back-Channel Logout 으로(사내 SSO 류의 표준 해법, Okta/Azure AD 는 SCIM·CAE 도)
 
 ## 9. 오답 노트 (복습용)
 
@@ -388,6 +401,10 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 | 9-2 | 2026-11-26 | rotation 할 때 새 토큰의 family_id 는 새로 만드나 물려받나 | "모르겠다" (첫 생성 시점은 "code 교환 때" 로 맞힘) | △ | **물려받는다.** 새로 만들면 A 재사용 시 `WHERE family_id = A의 값` 으로 살아있는 C 를 못 찾음. family = rotation 때만 필요한 "같은 로그인에서 나온 토큰" 이름표. 아몬드영은 같은 목적을 `rotatedFrom`(부모 id 사슬)으로 구현 → 전체 폐기 시 조회 반복. 헷갈린 점: JWKS **키** rotation(서명 키 교체, 전체 영향) vs refresh **토큰** rotation(사용자 토큰 교체, 그 로그인만) | |
 | 9-3 | 2026-11-26 | (grant_type=refresh_token 시작 전) A 에게 발급된 refresh token 을 B 가 자기 secret 으로 인증해서 보내면 | "B 가 A 를 흉내 낼 수 있다" | △ | 방향 맞음. B 도 등록된 진짜 client 라 **인증은 통과**. client 비교가 없으면 철수가 **B 에게는 동의한 적 없는** scope 로 access_token 발급 → 단계 8 "동의는 client 마다" 가 깨짐. rotation 으로 새 refresh token 까지 B 가 받아 계속 이어감. 그래서 토큰 행의 `clientId` ≠ 요청 client 면 `invalid_grant`. 단계 5 `client_mismatch` 와 같은 이유 | |
 | 9-4 | 2026-12-05 | 쓸 수 없는 refresh token 이 왔을 때 A(만료) vs B(이미 씀) 처리 차이 | "둘 다 로그아웃 처리?" / revoked boolean 으로 B 정확히 못 알아냄 | △ | A 는 정상 수명 끝 → **거절만**. B 는 도난 신호(공격자·정상 client 중 누가 먼저 썼는지 서버는 모름) → **같은 family 전부 폐기**. "로그아웃" 아님: IdP 로그인 세션(쿠키)은 그대로, 그 로그인에서 나온 refresh token 계열만 죽인다. boolean 은 rotation/계열 폐기/철회를 구분 못 함 → 동작은 맞지만(이미 죽은 계열 재폐기는 무해) 로그로 "재사용 공격" 을 정확히 못 남김 | |
+| 9-5 | 2026-12-05 | `post_logout_redirect_uri` 를 등록값 정확 일치로 안 보면 | "CSRF, 사용자인 척 납치" | ❌ | **오픈 리다이렉트**. 공격자가 `우리IdP/end_session?post_logout_redirect_uri=https://evil.com` 링크를 뿌림 → 주소는 믿을 만한 우리 도메인 → 로그아웃 후 evil.com 의 가짜 "다시 로그인" 화면으로 → 비밀번호 탈취(피싱). 단계 4 `redirect_uri` 정확 일치와 같은 이유. CSRF 는 "남의 이름으로 요청 위조"(8-x), 여기 핵심은 "우리 도메인을 징검다리로 악성 사이트로 보냄" | |
+| 9-6 | 2026-12-05 | `id_token_hint` 없이 아무나 logout 주소를 부를 수 있으면 | "다른 사이트가 부를 수 있다" | △ | 방향 맞음. 결과는 **강제 로그아웃(logout CSRF)**: 악성 페이지가 `<img src="우리IdP/end_session">` 만 심어도 사용자가 몰래 로그아웃됨. 또 hint 가 없으면 IdP 는 **어느 client 의 요청인지** 몰라서 post_logout_redirect_uri 를 어느 등록 목록과 비교할지 정할 수 없음 → 스펙: hint 없으면 사용자에게 "정말 로그아웃?" 확인을 받아야 함(SHOULD) | |
+| 9-7 | 2026-12-05 | 만료된 `id_token_hint` 를 받아줄까 | "거절. 만료됐고 본인이 아닐 테니" | ❌ | **받아준다**(스펙 SHOULD: exp 가 지나도 우리가 발급한 토큰이면 수락). hint 는 **인증이 아니라 식별** — "어느 client·누구의 로그인인지" 알려주는 쪽지. 서명만 맞으면 우리가 발급한 게 확실하므로 `aud`·`sub` 를 믿을 수 있음. id_token 은 원래 로그인 직후 한 번 쓰는 짧은 토큰이라, 만료를 거절하면 사실상 모든 로그아웃이 실패 → 사용자는 IdP 세션이 남은 채 "로그아웃됐다" 착각(더 위험). 악용해도 최악은 "로그아웃당함" 뿐이고, `sub` ≠ 현재 세션 사용자면 무시. 대조: `/userinfo` 의 access_token 은 **권한 증명**이라 만료 거절(단계 7) | |
+| 9-8 | 2026-12-05 | 로그아웃 시 IdP 가 지울 것: (a) 세션 쿠키만 vs (b) + refresh token 폐기(그 client / 전부) | "(b), back-channel 이 아니라서 그 client 만" | △ | back-channel 은 다른 RP 에 **알리는** 기능이라 폐기 범위와 무관. "그 client 만" 의 근거는 동의가 client 마다라서. 업계 표준은 (a): Back-Channel Logout §2.7 "offline_access 로 발급된 refresh token 은 보통 폐기하지 않는다(SHOULD NOT)", RP-Initiated Logout 은 토큰 폐기를 아예 말하지 않음. Keycloak·node-oidc-provider·Logto·Auth0·Okta 모두 logout ≠ 토큰 폐기, 폐기는 RP 가 `/revoke`(RFC 7009) 로 따로. 아몬드영은 1st party 일괄 로그아웃이라 사용자 토큰 전부 폐기(표준 이탈). 헷갈린 점: **RP 자체 refresh token ≠ IdP refresh token** — 로그인 후 자체 JWT 만 쓰는 RP(clip 형)는 IdP refresh token 이 필요 없으니 `offline_access` 를 요청하지 말 것 | |
 
 ## 10. 참고 스펙
 
