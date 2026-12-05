@@ -14,7 +14,7 @@ const logger = new Logger('Mailer');
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-export const OTP_EXPIRES_IN_SECONDS = 20; // 테스트용, 추후 600으로 변경
+export const OTP_EXPIRES_IN_SECONDS = 600;
 export const OTP_EXPIRES_IN_MINUTES = OTP_EXPIRES_IN_SECONDS / 60;
 
 /**
@@ -60,6 +60,13 @@ if (!apiKey) {
 
 const resend = apiKey ? new Resend(apiKey) : null;
 
+/**
+ * 발송 결과. 실패를 삼키지 않고 돌려준다 — 부르는 쪽이 "발송 실패, 재전송" 을 보여 주고
+ * 쿨다운·하루 상한에서 빼야 해서. (실패 로그는 여기서 남긴다)
+ * error = Resend 에러 이름(예: validation_error) 또는 'exception'
+ */
+export type MailResult = { ok: true } | { ok: false; error: string };
+
 interface DeliverParams {
   to: string;
   /** 로그 문구에 쓰이는 메일 종류. "OTP", "인증 링크" 처럼 사람이 읽을 이름. */
@@ -86,13 +93,13 @@ async function deliver({
   render,
   context,
   devContext,
-}: DeliverParams): Promise<void> {
+}: DeliverParams): Promise<MailResult> {
   try {
     if (!resend) {
       logger.warn(
         `[DEV] RESEND_API_KEY 없음 — 메일 대신 콘솔 출력. to=${to}${tag(context, devContext)}`,
       );
-      return;
+      return { ok: true };
     }
 
     const { subject, html, text } = await render();
@@ -115,16 +122,18 @@ async function deliver({
       logger.error(
         `${kind} 메일 발송 실패 (Resend 응답).${tag(context)} name=${error.name} message=${error.message}`,
       );
-      return;
+      return { ok: false, error: error.name };
     }
 
     logger.log(`${kind} 메일 발송 완료.${tag(context)} id=${data?.id}`);
+    return { ok: true };
   } catch (err) {
     // 렌더 실패, 네트워크 오류 등.
     logger.error(
       `${kind} 메일 발송 실패 (예외).${tag(context)}`,
       err instanceof Error ? err.stack : String(err),
     );
+    return { ok: false, error: 'exception' };
   }
 }
 
@@ -136,13 +145,15 @@ export function sendOtpEmail(params: {
   otp: string;
   purpose: OtpPurpose;
   userName?: string;
-}): Promise<void> {
-  const { email, otp, purpose, userName } = params;
+  /** 로그 식별 정보(예: user id·마스킹 이메일). 코드 원문 금지 */
+  context?: string;
+}): Promise<MailResult> {
+  const { email, otp, purpose, userName, context } = params;
 
   return deliver({
     to: email,
     kind: 'OTP',
-    context: `purpose=${purpose}`,
+    context: [`purpose=${purpose}`, context].filter(Boolean).join(' '),
     devContext: `otp=${otp}`,
     render: () =>
       renderVerifyOtp({
@@ -161,7 +172,7 @@ export function sendVerificationLinkEmail(params: {
   email: string;
   url: string;
   userName?: string;
-}): Promise<void> {
+}): Promise<MailResult> {
   const { email, url, userName } = params;
 
   return deliver({
@@ -184,7 +195,7 @@ export function sendResetPasswordLinkEmail(params: {
   email: string;
   url: string;
   userName?: string;
-}): Promise<void> {
+}): Promise<MailResult> {
   const { email, url, userName } = params;
 
   return deliver({

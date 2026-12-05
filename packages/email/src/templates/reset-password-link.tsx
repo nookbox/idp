@@ -89,7 +89,7 @@ export const ResetPasswordLink = ({
 
 // react-email 프리뷰(:3002)에서 이 값으로 렌더된다. 실제 발송에는 쓰이지 않는다.
 ResetPasswordLink.PreviewProps = {
-  url: 'https://auth.nookbox.dev/api/auth/reset-password/preview-token?callbackURL=%2Freset-password',
+  url: 'https://auth.nook-box.com/api/auth/reset-password/preview-token?callbackURL=%2Freset-password',
   userName: '홍길동',
   expiresInMinutes: 30,
 } satisfies ResetPasswordLinkProps;

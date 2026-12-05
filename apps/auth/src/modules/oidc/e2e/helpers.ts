@@ -1,6 +1,8 @@
 import 'dotenv/config';
 
 import { AppModule } from '@/app.module';
+import type { MailResult } from '@/lib/mailer';
+import { OtpMailer, type SendOtpParams } from '@/modules/auth/mailers/otp.mailer';
 import { DATABASE, type Database } from '@/database/database.types';
 import { oidcAuthorizationCodes, user } from '@/database/schema';
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
@@ -24,12 +26,59 @@ const createdUserIds: string[] = [];
 // 앱마다 기본으로 로그인해 둔 사용자의 쿠키 (getCode 등이 씀)
 const defaultCookies = new WeakMap<INestApplication, string>();
 
+// 메일 대신 쓰는 가짜. 보낸 코드를 기억해서 테스트가 꺼내 쓴다 (진짜 메일은 안 나감)
+// failNext = 다음 n 번 발송을 실패로
+export class FakeOtpMailer {
+  sent: { email: string; otp: string }[] = [];
+  failNext = 0;
+
+  // 다음 발송 하나를 이 Promise 가 끝날 때까지 붙잡고, 그 결과를 돌려준다 (늦게 끝나는 발송 흉내)
+  hold?: Promise<MailResult>;
+
+  async send(params: SendOtpParams): Promise<MailResult> {
+    if (this.hold) {
+      const held = this.hold;
+      this.hold = undefined;
+      const result = await held;
+      if (result.ok) this.sent.push({ email: params.email, otp: params.otp });
+      return result;
+    }
+    if (this.failNext > 0) {
+      this.failNext--;
+      return { ok: false, error: 'test_failure' };
+    }
+    this.sent.push({ email: params.email, otp: params.otp });
+    return { ok: true };
+  }
+
+  // 그 이메일로 마지막에 보낸 코드
+  lastCode(email: string): string | undefined {
+    return this.sent.filter((m) => m.email === email).at(-1)?.otp;
+  }
+
+  countFor(email: string): number {
+    return this.sent.filter((m) => m.email === email).length;
+  }
+}
+
+export function fakeMailer(app: INestApplication): FakeOtpMailer {
+  return app.get(OtpMailer) as unknown as FakeOtpMailer;
+}
+
+// 발송 API 는 IP 별 분당 5회라 요청마다 다른 IP 로 (cf-connecting-ip 를 믿는다)
+export function randomIp() {
+  return `10.${crypto.randomInt(256)}.${crypto.randomInt(256)}.${crypto.randomInt(256)}`;
+}
+
 // 진짜 서버를 띄운다 (main.ts 와 같게 /api prefix). 파일마다 beforeAll 에서 한 번.
 // 테스트 사용자 하나를 만들어 로그인해 둔다 → loginCookie(app) 로 꺼내 씀
 export async function createTestApp(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
-  }).compile();
+  })
+    .overrideProvider(OtpMailer)
+    .useValue(new FakeOtpMailer())
+    .compile();
 
   const app = moduleRef.createNestApplication();
   app.setGlobalPrefix('api', { exclude: ['health'] });

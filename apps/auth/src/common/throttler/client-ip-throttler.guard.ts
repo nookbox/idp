@@ -3,6 +3,7 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
 
 import { getClientIp } from '../utils/client-ip';
+import { THROTTLE_BUCKET } from './throttle-bucket.decorator';
 
 /**
  * 기본 ThrottlerGuard 는 req.ip 로 요청자를 구분한다. 그런데 이 서버 앞에는
@@ -17,6 +18,20 @@ import { getClientIp } from '../utils/client-ip';
 export class ClientIpThrottlerGuard extends ThrottlerGuard {
   protected getTracker(req: Request): Promise<string> {
     return Promise.resolve(getClientIp(req));
+  }
+
+  // @ThrottleBucket 이 붙은 핸들러끼리는 같은 키 → 한도를 같이 쓴다
+  protected generateKey(
+    context: ExecutionContext,
+    suffix: string,
+    name: string,
+  ): string {
+    const bucket = this.reflector.get<string | undefined>(
+      THROTTLE_BUCKET,
+      context.getHandler(),
+    );
+    if (bucket) return `bucket:${bucket}:${name}:${suffix}`;
+    return super.generateKey(context, suffix, name);
   }
 
   protected shouldSkip(context: ExecutionContext): Promise<boolean> {

@@ -88,7 +88,7 @@ export const VerifyEmailLink = ({
 
 // react-email 프리뷰(:3002)에서 이 값으로 렌더된다. 실제 발송에는 쓰이지 않는다.
 VerifyEmailLink.PreviewProps = {
-  url: 'https://auth.nookbox.dev/api/auth/verify-email?token=preview-token',
+  url: 'https://auth.nook-box.com/api/auth/verify-email?token=preview-token',
   userName: '홍길동',
   expiresInMinutes: 60,
 } satisfies VerifyEmailLinkProps;

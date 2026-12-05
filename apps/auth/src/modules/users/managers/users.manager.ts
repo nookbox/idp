@@ -1,4 +1,5 @@
 import { ConflictError } from '@/common/errors/domain.error';
+import type { Tx } from '@/database/database.types';
 import { User } from '@/database/schema';
 import { Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -31,5 +32,18 @@ export class UsersManager {
     }
 
     return created;
+  }
+
+  // 아래 둘은 부르는 쪽(auth)의 트랜잭션 안에서 돈다
+  markEmailVerified(userId: string, tx: Tx) {
+    return this.repo.markEmailVerified(userId, tx);
+  }
+
+  replaceCredentials(
+    userId: string,
+    input: { passwordHash: string; name: string },
+    tx: Tx,
+  ) {
+    return this.repo.replaceCredentials(userId, input, tx);
   }
 }

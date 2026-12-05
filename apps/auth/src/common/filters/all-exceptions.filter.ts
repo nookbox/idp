@@ -13,6 +13,7 @@ import {
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
+  TooManyRequestsError,
   ValidationError,
 } from '../errors/domain.error';
 import { REQUEST_ID_TOKEN_HEADER } from '../constants';
@@ -26,6 +27,8 @@ function statusForDomainError(err: DomainError): HttpStatus {
   if (err instanceof UnauthorizedError) return HttpStatus.UNAUTHORIZED;
   if (err instanceof ForbiddenError) return HttpStatus.FORBIDDEN;
   if (err instanceof ValidationError) return HttpStatus.BAD_REQUEST;
+  if (err instanceof TooManyRequestsError)
+    return HttpStatus.TOO_MANY_REQUESTS;
   return HttpStatus.INTERNAL_SERVER_ERROR;
 }
 

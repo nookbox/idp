@@ -23,8 +23,8 @@ interface OtpCopy {
 }
 
 export const OTP_COPY: Record<OtpPurpose, OtpCopy> = {
-  // 가입 흐름에서는 나가지 않는다. 사용자가 계정 화면에서 직접 인증을 요청할 때만
-  // 발송되므로 "가입을 마치려면" 같은 문구를 쓰면 안 된다.
+  // 가입 직후, 계정 화면의 [인증하기], 미인증 계정 되찾기(같은 이메일로 다시 가입)에 같이 쓴다.
+  // 되찾기에도 나가므로 "가입을 마치려면" 같은 문구를 쓰면 안 된다.
   'email-verification': {
     subject: (otp) => `${otp} — NookBox 이메일 인증 코드`,
     heading: '이메일 주소를 확인해주세요',

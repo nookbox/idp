@@ -1,4 +1,4 @@
-import { DATABASE, type Database } from '@/database/database.types';
+import { DATABASE, type Database, type Tx } from '@/database/database.types';
 import { User, user } from '@/database/schema';
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
@@ -45,5 +45,38 @@ export class UsersRepository {
       .returning();
 
     return row ?? null;
+  }
+
+  // 트랜잭션 안에서 user 행을 잠그고(FOR SHARE) 비밀번호 해시를 읽는다.
+  // 같은 행을 UPDATE 하는 쪽(되찾기)과 순서가 정해진다
+  async findPasswordHashForShare(
+    userId: string,
+    tx: Tx,
+  ): Promise<string | null> {
+    const [row] = await tx
+      .select({ passwordHash: user.passwordHash })
+      .from(user)
+      .where(eq(user.id, userId))
+      .for('share');
+    return row?.passwordHash ?? null;
+  }
+
+  async markEmailVerified(userId: string, tx: Tx) {
+    await tx
+      .update(user)
+      .set({ emailVerified: true })
+      .where(eq(user.id, userId));
+  }
+
+  // 되찾기: 비밀번호·이름 교체 + 인증 (같은 id = 같은 sub)
+  async replaceCredentials(
+    userId: string,
+    input: { passwordHash: string; name: string },
+    tx: Tx,
+  ) {
+    await tx
+      .update(user)
+      .set({ ...input, emailVerified: true })
+      .where(eq(user.id, userId));
   }
 }

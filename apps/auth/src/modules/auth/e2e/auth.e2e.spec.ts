@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
-import { createTestApp, WEB_URL } from '../../oidc/e2e/helpers';
+import { createTestApp, randomIp, WEB_URL } from '../../oidc/e2e/helpers';
 
 const LOGIN_FAILED = '이메일 또는 비밀번호가 올바르지 않습니다';
 const PASSWORD = 'correct horse battery staple';
@@ -37,7 +37,9 @@ describe('회원가입 + 로그인 (e2e)', () => {
 
   // origin: null = Origin 헤더 없이 보냄
   function signup(body: object, origin: string | null = WEB_URL) {
-    const req = request(app.getHttpServer()).post('/api/auth/signup');
+    const req = request(app.getHttpServer())
+      .post('/api/auth/signup')
+      .set('cf-connecting-ip', randomIp());
     if (origin) req.set('Origin', new URL(origin).origin);
     return req.send(body);
   }
@@ -78,6 +80,8 @@ describe('회원가입 + 로그인 (e2e)', () => {
     const email = newEmail();
     const res = await signup({ email, password: PASSWORD, name: '테스트' });
     expect(res.status).toBe(201);
+    // 가입도 세션을 만든다(email-verification e2e). 여기선 로그인이 만든 세션만 세려고 지움
+    await db.delete(session).where(eq(session.userId, await userIdOf(email)));
     return email;
   }
 
@@ -92,8 +96,13 @@ describe('회원가입 + 로그인 (e2e)', () => {
     expect(row.passwordHash).not.toContain(PASSWORD);
   });
 
-  it('2. 이미 있는 이메일(대소문자만 다름) → 409', async () => {
+  it('2. 이미 있는 인증된 이메일(대소문자만 다름) → 409', async () => {
     const email = await signupUser();
+    // 미인증 계정이면 409 대신 되찾기로 간다 (email-verification e2e)
+    await db
+      .update(user)
+      .set({ emailVerified: true })
+      .where(eq(user.email, email));
 
     const res = await signup({
       email: email.toUpperCase(),
@@ -236,7 +245,7 @@ describe('회원가입 + 로그인 (e2e)', () => {
     expect(blankName.status).toBe(400);
   });
 
-  it('9. 예전 행(비밀번호 없음, 대소문자 섞임)과 같은 이메일로 가입 → 409, 기존 행 그대로', async () => {
+  it('9. 예전 행(비밀번호 없음, 대소문자 섞임)과 같은 이메일로 가입 → 되찾기(코드 발송만), 기존 행 그대로', async () => {
     // better-auth 시절 사용자: 비밀번호 해시는 버려졌고 이메일 대소문자가 섞였을 수 있다
     const email = newEmail();
     const legacyEmail = email.replace('e2e-', 'E2E-');
@@ -247,7 +256,10 @@ describe('회원가입 + 로그인 (e2e)', () => {
 
     const res = await signup({ email, password: PASSWORD, name: '탈취 시도' });
 
-    expect(res.status).toBe(409);
+    // 코드를 맞히기 전에는 아무것도 안 바뀌고 세션도 없다
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ status: 'recovery', emailSent: true });
+    expect(sessionCookie(res)).toBeUndefined();
     const [legacy] = await db
       .select()
       .from(user)
