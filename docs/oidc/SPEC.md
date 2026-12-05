@@ -46,6 +46,9 @@
   - 2026-12-05 학습자 결정 변경: IdP 세션 = **서버 세션(B1)** (2026-11-24 "JWT 를 쿠키에" 대체). 쿠키 `HttpOnly; Secure; SameSite=Lax` 에 랜덤 원문, DB `session` 테이블(`id`=나중 id_token `sid`, `token_hash`, `user_id`, `auth_time`, `expires_at`, `revoked_at`)엔 해시만. `/authorize` 는 쿠키 → 해시 → 행 조회 → user 조회(없음·밴이면 미로그인). `end_session`·밴 = 행 폐기 → **즉시** 끊김. 로그인 성공 때마다 **새 행·새 쿠키**(세션 고정 방지), 매 사용 rotation 은 없음(쿠키는 IdP 도메인·HttpOnly 라 노출 경로 적음)
     - 토론: 처음 A(JWT 만) → B2(짧은 JWT + refresh, 아몬드영 auth-web 형, 학습자에게 익숙) 고민 → B1. 근거: IdP 세션은 RP 로그인 때만 확인(하루 몇 번)이라 JWT 로 아낄 DB 조회가 작고, `/authorize` 는 이미 client·user·동의 조회 + code INSERT 를 함. 몰릴 때 병목은 세션 조회가 아니라 argon2. RP 세션은 요청이 많으니 access/refresh 가 맞음(RP 레포 몫). better-auth 도 B1(`session` 테이블, 단 토큰 원문 저장·`auth_time` 없음) + 옵션 cookieCache(짧은 서명 쿠키로 DB 조회 생략) — 부하가 문제되면 B2 로 갈아엎지 말고 이 캐시만 얹기
     - 범위: **회원가입까지 이번에**(이메일 인증은 제외, Phase 2 의 이메일 인증/OTP 항목으로). `user` 테이블 정리(admin 플러그인 잔재)도 이번에
+    - 로그인 API: 화면은 web, 비밀번호 확인·세션 발급은 Nest `POST /login`. **Origin 검사**(login CSRF — 공격자 계정으로 로그인시키기 방지, 동의 API 와 같게). 실패는 이메일 없음·비밀번호 틀림 구분 없이 **"이메일 또는 비밀번호가 올바르지 않습니다"**(가입 여부 노출 방지)
+    - end_session hint 없음: web 확인 화면("로그아웃할까요?") → POST(Origin 검사) → 세션 폐기 → IdP 완료 화면. 이때 `post_logout_redirect_uri` 는 무시(client 를 모르니 비교 불가, 9-5·9-6). hint 유효하면 확인 없이 폐기 후 RP 로 302
+    - 로그인 후 복귀(L-5): **`return_to` 에 원래 `/authorize` URL**, 서명 없음. 단 `return_to` 가 우리 `/authorize` 주소로 시작하는지 검사(오픈 리다이렉트 방지). `/authorize` 가 모든 값을 다시 검증하는 관문이라 서명 불필요 — 동의 API 는 받은 값으로 바로 저장·발급해서 서명이 필요했던 것과 다름. 국룰: 일반 웹앱 `callbackUrl`+주소 검사 / IdP 제품(Keycloak·node-oidc-provider)은 서버 저장 번호표(편의 목적)
     - **수명(L-4): 안 쓰면 7일 뒤 만료(쓰면 연장, sliding), 써도 로그인(`auth_time`) 후 30일 지나면 만료(절대 상한).** 연장 UPDATE 는 마지막 연장 후 하루 이상 지났을 때만(better-auth `updateAge` 와 같음)
   - [ ] 로그인 rate limit — 2026-12-05 보류(학습자: 아직 필요 없음). 알려진 빈틈: 비밀번호 대입·argon2 를 이용한 DoS. 할 때: IP 별(`@nestjs/throttler`, 예 1분 10번) + 계정별 실패 카운트(실패만 세고 성공 시 초기화, 영구 잠금 대신 지연·CAPTCHA). 아몬드영도 signin 엔 없음(인증번호 발송에만 ThrottlerGuard)
   - [ ] `user` 테이블 재설계 — 로그인 만들 때 같이 (비밀번호 해시 컬럼 추가, admin 플러그인 잔재 `role`/`banned`/`ban_reason`/`ban_expires` 정리). 단계 3 은 user 를 안 쓰므로 그 전엔 손대지 않음
@@ -53,9 +56,20 @@
   - [ ] web 화면: 로그인·회원가입·비밀번호 재설정·계정·동의 (git 히스토리 `9fd9858` 에 이전 UI 있음)
   - [ ] 아바타 업로드 컨트롤러 (`AvatarsService` 는 남겨둠, 세션 생기면 컨트롤러만 복원)
   - [ ] 이메일 인증/OTP (`lib/mailer.ts`, `packages/email` 은 남겨둠)
+    - 2026-12-06 학습자 결정 (그릴미, 단계 9 조각 ⑤ 로 구현 — 순서 ①②③⑤④):
+      - 수단 = **OTP 6자리**(링크 아님). IdP 는 가입이 RP → `/authorize` 흐름 안에서 일어나서, 링크는 새 탭·다른 기기에서 열려 `return_to` 흐름이 끊김. 넷플릭스는 링크+나중 인증(soft)이지만 결제가 진짜 관문이고 신원을 RP 에 안 넘겨서 사정이 다름
+      - 게이트 = **(b) 약하게**: 미인증도 로그인·`/authorize` 허용, RP 에 `email_verified: false` 로 알림 + web 에 "미인증" 뱃지. 이유: 사용자가 없어 마찰 최소화, 커지면 (a)(인증 전 세션 없음)로 리팩토링(`/authorize` 분기 하나). 조건: **RP 는 `sub` 로 식별, `email_verified: false` 면 이메일로 계정 연결·결제 등 민감 기능 금지** → rp-guide.md 에 규칙 추가 (OIDC Core §5.7). id_token·userinfo 는 이미 `user.emailVerified` 를 실음
+      - 선점 되찾기 = **허용**: `email_verified=false` 또는 `password_hash` 없음(better-auth 예전 계정)인 이메일로 가입 시도 → 409 대신 OTP 발송 → 맞히면 **같은 `sub` 유지**, 비밀번호·이름 교체, `email_verified=true`, 그 사용자의 **세션·refresh token 전부 폐기**, 새 세션 발급. consent 는 유지. 되찾기는 코드 맞히기 전 세션 없음([나중에 하기] 없음). 인증된 계정은 409 그대로
+      - 저장 = 새 테이블(사용자당 1행, 재전송 시 덮어씀): `code_hash`(sha256 — 진짜 방어는 만료·시도 제한이라 HMAC 은 과함), `expires_at` 10분, `attempts` 5번 틀리면 폐기, 하루 발송 횟수 컬럼. 생성은 `crypto.randomInt`(Math.random 금지). mailer 의 `OTP_EXPIRES_IN_SECONDS = 20`(테스트값) → 600
+      - 가입 직후: 계정 생성 + **세션 발급** + OTP 발송 → 코드 입력 화면([확인] / [나중에 하기] / [재전송]) → `return_to`. 나중 인증은 web 계정 화면의 [인증하기]
+      - 남용 방지 3겹: 이메일당 재전송 쿨다운 60초(서버 검사, web `use-cooldown.ts`), 발송 API IP 별 분당 5회(`@Throttle`), 이메일당 하루 5통(나중에 완화 가능). 분산 공격은 사용자 생기면 Turnstile
+      - 발송 실패: 가입은 성공, 응답에 발송 결과 → "발송 실패, 재전송" 표시. `mailer` 가 실패를 삼키지 말고 결과 반환. 실패는 쿨다운·하루 상한에 안 셈
+      - 로그: 발송 성공/실패(user id, 마스킹 이메일, Resend 에러 코드), 확인 실패 이유(틀림·만료·5회 초과, 응답은 하나로), 되찾기 성공은 warn(폐기 개수 포함), 제한 걸림. 원문 코드는 운영 로그 금지
+      - 발신: `EMAIL_FROM=NookBox <no-reply@nook-box.com>`, Resend 도메인 인증 완료(학습자 확인). 템플릿 미리보기 URL 의 `nookbox.dev` 는 예시값 → `nook-box.com` 으로 정리
   - [ ] RP 등록 스크립트 (`seed-oauth-client.ts` 삭제됨 → 단계 4 의 `oidc_client` 로 대체)
 - **OIDC 운영 기능** (Phase 1 로 id_token 을 실제 발급해 본 뒤):
   - [ ] `POST /revoke` (RFC 7009) + discovery `revocation_endpoint` — RP 가 자기 refresh token 을 폐기하는 문. 2026-12-05 보류: 계획된 RP(shop·다이어리)가 IdP 토큰을 안 들면 불필요. RP 가 IdP refresh token 을 들게 되면(IdP 토큰으로 API 호출, 또는 갱신 때 IdP 에 밴 여부 확인) 구현
+  - [ ] `prompt=login`·`max_age` (OIDC Core §15.1 OP 필수 구현) — 2026-12-06 Codex 리뷰(단계 9 조각 ③)에서 지적, 보류. 지금은 무시됨(`max_age` 는 DTO whitelist 로 버려짐). 그냥 로그인 화면으로 보내면 복귀한 `return_to` 에도 `prompt=login` 이 남아 **무한 루프** → "이 요청 이후에 로그인했나" 판단 장치 필요(예: 로그인 화면이 `return_to` 에서 prompt 를 빼고 돌려보내기, 또는 요청 시각 vs `auth_time` 비교). `max_age` 는 `auth_time + max_age < 지금` 이면 재로그인, id_token 에 `auth_time` 필수. 학습자와 설계 후 구현. `prompt=none`(login_required·consent_required·다른 값과 같이 오면 invalid_request)은 조각 ③ 에서 구현
   - [ ] 서명키 교체(rotation) — 새 키 비활성 추가 → RP 캐시 갱신 대기 → 활성 전환 → 옛 키는 토큰 만료 후 삭제. 준비된 것: /jwks 가 옛 키 포함, `active` 기본값 false (2026-10-20 단계 3)
 
 ### 범위 밖 (YAGNI)
@@ -192,7 +206,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 
 ## 7. 진행 상태
 
-- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료, e2e refresh 1~7 초록. 다음 로그인/세션 + RP-Initiated Logout, 설계 토론 중) (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
+- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료. 2026-12-06: 로그인/세션 조각 ①②③ 완료, 다음 ⑤ 이메일 인증 OTP → ④ logout + web. 진행표는 [stages/stage-9-login-logout.md](stages/stage-9-login-logout.md) "진행 기록") (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
 - 학습 브랜치: `feature/oidc` (별도 브랜치 없이 진행)
 
 | 단계 | 상태 |
@@ -405,6 +419,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 | 9-6 | 2026-12-05 | `id_token_hint` 없이 아무나 logout 주소를 부를 수 있으면 | "다른 사이트가 부를 수 있다" | △ | 방향 맞음. 결과는 **강제 로그아웃(logout CSRF)**: 악성 페이지가 `<img src="우리IdP/end_session">` 만 심어도 사용자가 몰래 로그아웃됨. 또 hint 가 없으면 IdP 는 **어느 client 의 요청인지** 몰라서 post_logout_redirect_uri 를 어느 등록 목록과 비교할지 정할 수 없음 → 스펙: hint 없으면 사용자에게 "정말 로그아웃?" 확인을 받아야 함(SHOULD) | |
 | 9-7 | 2026-12-05 | 만료된 `id_token_hint` 를 받아줄까 | "거절. 만료됐고 본인이 아닐 테니" | ❌ | **받아준다**(스펙 SHOULD: exp 가 지나도 우리가 발급한 토큰이면 수락). hint 는 **인증이 아니라 식별** — "어느 client·누구의 로그인인지" 알려주는 쪽지. 서명만 맞으면 우리가 발급한 게 확실하므로 `aud`·`sub` 를 믿을 수 있음. id_token 은 원래 로그인 직후 한 번 쓰는 짧은 토큰이라, 만료를 거절하면 사실상 모든 로그아웃이 실패 → 사용자는 IdP 세션이 남은 채 "로그아웃됐다" 착각(더 위험). 악용해도 최악은 "로그아웃당함" 뿐이고, `sub` ≠ 현재 세션 사용자면 무시. 대조: `/userinfo` 의 access_token 은 **권한 증명**이라 만료 거절(단계 7) | |
 | 9-8 | 2026-12-05 | 로그아웃 시 IdP 가 지울 것: (a) 세션 쿠키만 vs (b) + refresh token 폐기(그 client / 전부) | "(b), back-channel 이 아니라서 그 client 만" | △ | back-channel 은 다른 RP 에 **알리는** 기능이라 폐기 범위와 무관. "그 client 만" 의 근거는 동의가 client 마다라서. 업계 표준은 (a): Back-Channel Logout §2.7 "offline_access 로 발급된 refresh token 은 보통 폐기하지 않는다(SHOULD NOT)", RP-Initiated Logout 은 토큰 폐기를 아예 말하지 않음. Keycloak·node-oidc-provider·Logto·Auth0·Okta 모두 logout ≠ 토큰 폐기, 폐기는 RP 가 `/revoke`(RFC 7009) 로 따로. 아몬드영은 1st party 일괄 로그아웃이라 사용자 토큰 전부 폐기(표준 이탈). 헷갈린 점: **RP 자체 refresh token ≠ IdP refresh token** — 로그인 후 자체 JWT 만 쓰는 RP(clip 형)는 IdP refresh token 이 필요 없으니 `offline_access` 를 요청하지 말 것 | |
+| L-5 | 2026-12-05 | 로그인 후 `/authorize` 복귀에 동의 화면처럼 서명된 URL 이 필요한가 | "필요. 조작돼서 로그인 후 해커 사이트로 끌려갈 수 있음" | △ | 위험(오픈 리다이렉트)은 맞음. 하지만 막는 건 서명이 아니라 **`return_to` 주소 검사**. 파라미터 조작은 `/authorize` 가 다시 검증(redirect_uri 등록값)해서 걸림. 등록된 악성 client 로 바꾸는 건 공격자가 그냥 `/authorize` 링크를 보내도 같은 결과라 서명이 줄여주는 게 없음. 규칙: **받은 값으로 직접 행동(저장·발급)하면 서명, 검증 관문으로 다시 보내기만 하면 주소 검사** | |
 
 ## 10. 참고 스펙
 
