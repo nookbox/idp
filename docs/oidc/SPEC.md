@@ -6,11 +6,14 @@
 ## 1. 학습자 & 멘토링 규칙
 
 - 학습자: OIDC 완전 초보. JWT 개념은 앎.
-- 멘토(Claude) 역할: **길잡이**. 정답 코드를 먼저 주지 않는다.
-  1. 단계마다 개념 + "무엇을 만들어야 하는지"(요구사항/검증 항목)만 설명
-  2. 학습자가 직접 구현
-  3. 멘토가 리뷰 — 특히 보안 검증 누락을 짚는다
-  4. 막히면 힌트를 단계적으로(개념 → 방향 → 의사코드 → 코드). 코드는 최후 수단
+- 멘토(Claude) 역할: **구현자 + 토론 상대** (2026-12-05 변경. 그 전엔 "학습자가 직접 구현, 멘토는 길잡이")
+  태스크마다 아래 순서로 진행한다:
+  1. **설계 먼저(학습자, 말로)**: 구현 전에 학습자가 검증 순서·실패 응답을 2~3줄로 말한다. 코드는 안 씀
+  2. **구현(멘토)**: 학습자 설계대로 구현 + e2e 통과. 설계와 다르게 짠 곳은 이유를 표시
+  3. **리뷰(학습자, 해설 없이 먼저)**: 멘토는 해설을 붙이기 전에 diff 를 먼저 보여주고, 학습자가 지적·질문한다
+  4. **의견 싸움(근거로)**: 책/RFC 근거로 토론. 멘토는 맞다고 판단하면 쉽게 물러서지 않는다.
+     학습자는 멘토가 너무 빨리 수긍하면 "근거가 뭐야?"로 더 밀어붙인다
+  5. **마무리 응용 질문**: 공격 시나리오 / "이게 없으면?" 1~2개 → §9 오답 노트에 기록 (백지 회상 능력 유지용)
 - 단계 시작 전 확인 질문으로 이해도 점검 → 설명 깊이 조절
 - 진행할 때마다 §7 진행 상태, §8 학습 로그, §9 오답 노트를 갱신한다
 - 학습자가 "다음 뭐 해야 돼"라고 물으면 §7 진행 상태와 해당 stage 문서의 "다음 작업"을 읽고, 할 일을 짧은 번호 목록으로 알려준다
@@ -154,8 +157,8 @@ RP:              id_token 검증(JWKS) → nonce 확인 → sub 로 RP 자체 �
 - [x] 동의 철회 서버 API `DELETE /api/oidc/consents/:clientId` (e2e 11~13, 2026-11-24). 계정 화면 버튼은 Phase 2
 
 ### 단계 9 — Refresh token & 로그아웃
-- [ ] `offline_access` scope 일 때만 refresh token 발급
-- [ ] `grant_type=refresh_token`: rotation (쓸 때마다 새로 발급, 옛 것 폐기), 재사용 감지 시 계열 전체 폐기
+- [x] `offline_access` scope 일 때만 refresh token 발급 (e2e refresh 1·2, 2026-11-26)
+- [x] `grant_type=refresh_token`: rotation (쓸 때마다 새로 발급, 옛 것 폐기), 재사용 감지 시 계열 전체 폐기 (e2e refresh 3~7, 2026-12-05)
 - [ ] RP-Initiated Logout (`end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` 등록값 일치)
 - 스펙: RFC 6749 §6, RFC 9700(OAuth 2.0 Security BCP), OIDC RP-Initiated Logout 1.0
 
@@ -177,7 +180,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 
 ## 7. 진행 상태
 
-- 현재 단계: **단계 9 refresh/logout — 시작 전** (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
+- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료, e2e refresh 1~7 초록. 다음 RP-Initiated Logout) (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
 - 학습 브랜치: `feature/oidc` (별도 브랜치 없이 진행)
 
 | 단계 | 상태 |
@@ -191,7 +194,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 | 6 PKCE | ✅ 완료 (2026-11-14, e2e 8·9 + 확인 질문 6-1·6-2) |
 | 7 userinfo | ✅ 완료 (2026-11-21, e2e 10~18) → [stages/stage-7-userinfo.md](stages/stage-7-userinfo.md) |
 | 8 consent | ✅ 완료 (2026-11-24, e2e consent 1~13 + 손 확인, 철회 화면은 Phase 2) → [stages/stage-8-consent.md](stages/stage-8-consent.md) |
-| 9 refresh/logout | ⬜ |
+| 9 refresh/logout | 🔄 진행 중 (발급·rotation·재사용 감지 ✅, logout 남음) |
 | 10 better-auth 제거 | ✅ (2026-10-19, 앞당김) |
 
 ## 8. 학습 로그
@@ -284,6 +287,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 
 - 2026-11-23: 단계 8 동의 화면(web `/consent`) — 멘토 초안 → 학습자가 디자인 반복(넷플릭스 틀 + NOOKBOX 버튼). 짚은 것: 팝업이든 전체 탭이든 IdP 페이지는 하나(창을 여는 건 RP), `use()` = 클라이언트 컴포넌트의 await, `push` 로 state 배열을 고치면 화면이 안 바뀜(같은 참조) → 새 배열, `useTransition`, 누른 버튼에만 스피너, `spinnerOnly` prop + JSDoc(호버 설명은 prop 에), 에러를 지웠다 다시 띄우면 레이아웃 시프트, `break-keep`(한글 단어 중간 줄바꿈 방지), `role="alert"`, `key` 를 바꿔 애니메이션 재생, `motion-safe:`. 이메일 필수 여부: 식별은 `sub` 로 충분, email 은 선택. 손 확인 3개 통과(허용 → code / 재요청 → 건너뜀 / 거부 → access_denied, 개발용 client `dev-consent`). 거부도 서명 확인하는 이유 = 오픈 리다이렉트 방지. 발견: 로컬 env 포트 3001/3011 불일치.
 - 2026-11-24: 단계 8 동의 철회 — 설계는 학습자 답(DELETE, Origin 은 IdP web 만, 항상 204), e2e 11 학습자·12·13 멘토, 구현은 학습자(Repository → Manager → Service → Controller). 짚은 것: Origin 검사를 `origin && ...` 로 쓰면 헤더 없는 요청이 통과 → POST consent 와 같이 `new URL(env.WEB_URL).origin` 완전 일치. `@Res()` 를 쓰면 `@HttpCode` 무시·직접 `send()` 필요(`passthrough: true` 면 데코레이터 가능) → 이 컨트롤러는 `res` 로 통일. 에러 이름은 같은 상황이면 API 끼리 맞추기(`access_denied`·`login_required`). 단계 8 완료.
+- 2026-12-05: **학습 방식 변경**(§1, 멘토 구현 + 학습자 리뷰·토론). 단계 9 `grant_type=refresh_token` — 설계는 학습자 답(9-4)을 바탕으로, 구현은 멘토. `used_at` 컬럼 추가(0014, 학습자 선택: revoked 만으론 "교환돼서 죽음" vs "폐기돼서 죽음" 구분 불가). 검사 순서: 존재 → client 일치 → 이미 씀(계열 폐기) → 폐기됨 → 만료 → 원자적 사용 처리(0행이면 재사용으로 보고 계열 폐기) → 같은 family 로 재발급. 응답에 id_token 은 안 줌(선택 사항, auth_time 없음). 설계 변경: 동의 확인을 refresh 시점 대신 **철회 시점에 토큰 폐기**로(skipConsent client 는 동의 행이 없어 e2e 7 을 못 막음) → `deleteConsentAndRevokeTokens` 로 동의 삭제 + 토큰 폐기를 한 트랜잭션에 묶어 "동의만 지우는" 길을 없앰. lint: transaction 콜백 안 `this.db` 금지(`no-restricted-syntax`). `Tx` 타입(`Parameters<Parameters<Database['transaction']>[0]>[0]`, 아몬드영 `TxFor` 와 같은 방식) 추가. 리뷰에서 짚은 것: `Date.now()` 는 UTC epoch ms 라 시간대 무관 + 발급·비교가 같은 앱 시계, `returning()` 은 PK 조건이라 0 또는 1행 → `const [row]` + `!!row` 로 정리(`markCodeUsed` 도), "원자적" = 확인과 변경을 조건부 UPDATE 한 번으로, `!client?.skipConsent` 진리표, tx 전파 방식 3가지(인자 전달 / CLS 데코레이터 / withTx).
 
 ## 9. 오답 노트 (복습용)
 
@@ -382,6 +386,8 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 |---|---|---|---|---|---|---|
 | 9-1 | 2026-11-26 | `offline_access` 확인을 `scope.includes('offline_access')` 로 하면 | "true 가 나올 수도 있다… 이유는 까먹음" | △ | **문자열** `.includes` 는 부분 일치 → `'my_offline_access_v2'` 같은 scope 도 true. scope 는 공백 구분 **단어 목록**이라 `split(/\s+/)` 로 배열을 만든 뒤 **배열** `.includes`(단어 전체 일치)로 본다. 단계 4 `response_type.includes('code')` 와 같은 실수 패턴. 레포 본보기: manager 의 `openid` 체크 | |
 | 9-2 | 2026-11-26 | rotation 할 때 새 토큰의 family_id 는 새로 만드나 물려받나 | "모르겠다" (첫 생성 시점은 "code 교환 때" 로 맞힘) | △ | **물려받는다.** 새로 만들면 A 재사용 시 `WHERE family_id = A의 값` 으로 살아있는 C 를 못 찾음. family = rotation 때만 필요한 "같은 로그인에서 나온 토큰" 이름표. 아몬드영은 같은 목적을 `rotatedFrom`(부모 id 사슬)으로 구현 → 전체 폐기 시 조회 반복. 헷갈린 점: JWKS **키** rotation(서명 키 교체, 전체 영향) vs refresh **토큰** rotation(사용자 토큰 교체, 그 로그인만) | |
+| 9-3 | 2026-11-26 | (grant_type=refresh_token 시작 전) A 에게 발급된 refresh token 을 B 가 자기 secret 으로 인증해서 보내면 | "B 가 A 를 흉내 낼 수 있다" | △ | 방향 맞음. B 도 등록된 진짜 client 라 **인증은 통과**. client 비교가 없으면 철수가 **B 에게는 동의한 적 없는** scope 로 access_token 발급 → 단계 8 "동의는 client 마다" 가 깨짐. rotation 으로 새 refresh token 까지 B 가 받아 계속 이어감. 그래서 토큰 행의 `clientId` ≠ 요청 client 면 `invalid_grant`. 단계 5 `client_mismatch` 와 같은 이유 | |
+| 9-4 | 2026-12-05 | 쓸 수 없는 refresh token 이 왔을 때 A(만료) vs B(이미 씀) 처리 차이 | "둘 다 로그아웃 처리?" / revoked boolean 으로 B 정확히 못 알아냄 | △ | A 는 정상 수명 끝 → **거절만**. B 는 도난 신호(공격자·정상 client 중 누가 먼저 썼는지 서버는 모름) → **같은 family 전부 폐기**. "로그아웃" 아님: IdP 로그인 세션(쿠키)은 그대로, 그 로그인에서 나온 refresh token 계열만 죽인다. boolean 은 rotation/계열 폐기/철회를 구분 못 함 → 동작은 맞지만(이미 죽은 계열 재폐기는 무해) 로그로 "재사용 공격" 을 정확히 못 남김 | |
 
 ## 10. 참고 스펙
 
