@@ -14,11 +14,13 @@ import {
 import { encryptPrivateJwk } from '../crypto/signing-key-cipher';
 import { AuthorizeQueryDto } from '../dto/authorize-query.dto';
 import { ConsentBodyDto } from '../dto/consent.dto';
+import { EndSessionDto } from '../dto/end-session.dto';
 import { OidcReader } from '../readers/oidc.reader';
 import { OidcRepository } from '../repositories/oidc.repository';
 import {
   AccessTokenPayload,
   AccessTokenSubject,
+  EndSessionDecision,
   IssueCodeInput,
   IssueRefreshTokenInput,
 } from '../types/oidc.types';
@@ -590,6 +592,91 @@ export class OidcManager {
     } catch {
       return 'token_verify_failed';
     }
+  }
+
+  // ─────────────────────────────────────────
+  // RP-Initiated Logout (단계 9)
+  // 실패(redirect 하면 안 되는 경우)는 이유 문자열, 아니면 EndSessionDecision
+  // ─────────────────────────────────────────
+  async decideEndSession(
+    ctx: RequestContext,
+    params: EndSessionDto,
+  ): Promise<
+    | EndSessionDecision
+    | 'client_mismatch'
+    | 'client_Unregistered'
+    | 'post_logout_redirect_uri_mismatch'
+  > {
+    const hint = params.id_token_hint
+      ? await this.verifyIdTokenHint(params.id_token_hint)
+      : 'no_hint';
+
+    // hint 가 없거나 못 믿으면 어느 client 인지 모름 → 확인 화면으로. RP 주소는 비교할 목록이 없어 버린다 (9-5·9-6)
+    if (typeof hint === 'string') {
+      if (params.id_token_hint) {
+        this.appLogger.warn(ctx, 'end_session id_token_hint 거절', {
+          reason: hint,
+        });
+      }
+      return { kind: 'confirm' };
+    }
+
+    // client_id 를 같이 보냈는데 hint 와 다르면 요청이 이상한 것 → hint 없음 취급 말고 에러
+    if (params.client_id !== undefined && params.client_id !== hint.clientId) {
+      this.appLogger.warn(ctx, 'end_session client_id ≠ hint aud', {
+        clientId: params.client_id,
+        aud: hint.clientId,
+      });
+      return 'client_mismatch';
+    }
+
+    const client = await this.oidcReader.getClient(hint.clientId);
+    if (!client) {
+      this.appLogger.warn(ctx, 'end_session 등록되지 않은 client', {
+        clientId: hint.clientId,
+      });
+      return 'client_Unregistered';
+    }
+
+    const uri = params.post_logout_redirect_uri;
+    // 오픈 리다이렉트 방지: 등록값과 정확 일치만 (9-5)
+    if (uri !== undefined && !client.postLogoutRedirectUris.includes(uri)) {
+      this.appLogger.warn(ctx, '등록되지 않은 post_logout_redirect_uri', {
+        clientId: client.clientId,
+        uri,
+      });
+      return 'post_logout_redirect_uri_mismatch';
+    }
+
+    return { kind: 'logout', userId: hint.sub, redirectUri: uri };
+  }
+
+  // id_token_hint 검증: 우리 키 서명 + iss. exp 는 안 본다 — 만료된 id_token 으로도 로그아웃할 수 있어야 해서 (9-7)
+  // 그래서 jwtVerify(exp 검사함) 대신 compactVerify 로 서명만 확인하고 claim 은 직접 본다
+  private async verifyIdTokenHint(hint: string) {
+    const jwks = jose.createLocalJWKSet(await this.oidcReader.getPublicKeys());
+
+    let payload: jose.JWTPayload;
+    try {
+      const verified = await jose.compactVerify(hint, jwks, {
+        algorithms: ['RS256'],
+      });
+      // access token 도 우리 키로 서명돼 있다 → id_token 만 받는다
+      if (verified.protectedHeader.typ === 'at+jwt') return 'not_id_token';
+      payload = JSON.parse(new TextDecoder().decode(verified.payload));
+    } catch {
+      return 'token_verify_failed';
+    }
+
+    if (payload.iss !== env.OIDC_ISSUER) return 'issuer_mismatch';
+    if (typeof payload.sub !== 'string' || !payload.sub) return 'missing_sub';
+
+    // 우리 id_token 의 aud 는 client 하나
+    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    const clientId = aud.length === 1 ? aud[0] : undefined;
+    if (typeof clientId !== 'string' || !clientId) return 'bad_aud';
+
+    return { sub: payload.sub, clientId };
   }
 
   async revokeConsent(userId: string, clientId: string) {

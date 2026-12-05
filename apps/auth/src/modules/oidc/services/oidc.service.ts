@@ -4,6 +4,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthorizeQueryDto } from '../dto/authorize-query.dto';
 import { ConsentBodyDto } from '../dto/consent.dto';
+import { EndSessionDto } from '../dto/end-session.dto';
 import { OidcManager } from '../managers/oidc.manager';
 import { SessionManager } from '../../auth/managers/session.manager';
 import { CurrentSession } from '../../auth/types/auth.types';
@@ -100,6 +101,23 @@ export class OidcService implements OnModuleInit {
   userInfo(accessToken: string) {
     return this.manager.getUserInfo(accessToken);
   }
+
+  // RP-Initiated Logout. 판단은 manager, 세션 폐기는 sessionManager.
+  // 실패면 이유 문자열, logout 이면 세션을 폐기했는지(revoked → 컨트롤러가 쿠키 삭제)도 같이
+  async endSession(ctx: RequestContext, params: EndSessionDto, req: Request) {
+    const decision = await this.manager.decideEndSession(ctx, params);
+    if (typeof decision === 'string' || decision.kind === 'confirm') {
+      return decision;
+    }
+
+    // refresh token 은 건드리지 않는다 (9-8)
+    const revoked = await this.sessionManager.revokeIfOwnedBy(
+      readSessionToken(req),
+      decision.userId,
+    );
+    return { ...decision, revoked };
+  }
+
   revokeConsent(userId: string, clientId: string) {
     return this.manager.revokeConsent(userId, clientId);
   }

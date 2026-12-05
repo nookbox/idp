@@ -17,13 +17,22 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { clearSessionCookie } from '../../auth/utils/session-cookie';
 import { AuthorizeQueryDto } from '../dto/authorize-query.dto';
 import { ConsentBodyDto, ConsentResDto } from '../dto/consent.dto';
+import { EndSessionDto } from '../dto/end-session.dto';
 import { OAuthErrorRes } from '../dto/oauth-error.dto';
 import { TokenRequestDto, TokenResDto } from '../dto/token.dto';
 import { UserInfoResDto } from '../dto/userinfo.dto';
 import { OidcService } from '../services/oidc.service';
-import { OidcAuthorizationCodesRow } from '@/database/schema';
+
+// end_session 이 받는 파라미터 (POST → GET 으로 옮길 때 이것만 싣는다)
+const END_SESSION_PARAMS = [
+  'id_token_hint',
+  'post_logout_redirect_uri',
+  'state',
+  'client_id',
+] as const;
 
 @Controller('oidc')
 export class OidcController {
@@ -41,6 +50,7 @@ export class OidcController {
       token_endpoint: `${env.OIDC_ISSUER}/token`,
       userinfo_endpoint: `${env.OIDC_ISSUER}/userinfo`,
       jwks_uri: `${env.OIDC_ISSUER}/jwks`,
+      end_session_endpoint: `${env.OIDC_ISSUER}/end_session`,
       response_types_supported: ['code'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
@@ -374,6 +384,63 @@ export class OidcController {
 
     await this.oidcService.revokeConsent(currentUser.id, clientId);
     return res.status(204).send();
+  }
+
+  // ─────────────────────────────────────────
+  // RP-Initiated Logout 1.0. RP 가 브라우저를 보낸다 (GET 링크 또는 POST form → GET)
+  // ─────────────────────────────────────────
+  @Get('end_session')
+  endSessionGet(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query() query: EndSessionDto,
+  ) {
+    return this.endSession(req, res, query);
+  }
+
+  // POST 는 여기서 처리하지 않고 같은 파라미터로 GET 에 다시 보낸다 (303 = 다음 요청은 GET).
+  // RP 가 다른 사이트에서 form 을 POST 하면 브라우저가 SameSite=Lax 세션 쿠키를 빼고 보내서
+  // 여기선 세션을 못 찾는다. 최상위 GET 이동에는 Lax 쿠키가 실리니 GET 에서 처리한다
+  @Post('end_session')
+  endSessionPost(@Res() res: Response, @Body() body: EndSessionDto) {
+    const url = new URL(`${env.OIDC_ISSUER}/end_session`);
+    for (const key of END_SESSION_PARAMS) {
+      const value = body[key];
+      if (value !== undefined) url.searchParams.set(key, value);
+    }
+    return res.redirect(303, url.toString());
+  }
+
+  private async endSession(req: Request, res: Response, params: EndSessionDto) {
+    const ctx = createRequestContext(req);
+    const result = await this.oidcService.endSession(ctx, params, req);
+
+    // hint 는 믿을 수 있는데 요청이 틀림 → /authorize 와 같이 redirect 없이 IdP 가 직접 응답
+    if (result === 'client_Unregistered') {
+      throw new BadRequestException('OIDC 클라이언트를 찾을 수 없습니다.');
+    }
+    if (result === 'client_mismatch') {
+      throw new BadRequestException(
+        'client_id가 id_token_hint와 일치하지 않습니다.',
+      );
+    }
+    if (result === 'post_logout_redirect_uri_mismatch') {
+      throw new BadRequestException(
+        'post_logout_redirect_uri가 일치하지 않습니다.',
+      );
+    }
+
+    // hint 없음·못 믿음 → web 확인 화면("로그아웃할까요?"). 세션 그대로, RP 주소·state 버림 (9-6)
+    if (result.kind === 'confirm') {
+      return res.redirect(302, new URL('/logout', env.WEB_URL).toString());
+    }
+
+    if (result.revoked) clearSessionCookie(res);
+
+    if (result.redirectUri) {
+      return this.redirectRP(res, result.redirectUri, { state: params.state });
+    }
+    return res.redirect(302, new URL('/logout/done', env.WEB_URL).toString());
   }
 
   // web 로그인 화면 주소. return_to = 지금 받은 /authorize 주소 그대로 (쿼리 원문 유지 — DTO 는 모르는 값을 버려서)

@@ -1,0 +1,1 @@
+ALTER TABLE "oidc_clients" ADD COLUMN "post_logout_redirect_uris" text[] DEFAULT '{}'::text[] NOT NULL;

@@ -33,6 +33,14 @@ export class SessionsRepository {
     return row ?? null;
   }
 
+  // 세션 하나 폐기 (로그아웃). 이미 폐기된 행은 그대로 (처음 폐기한 시각 유지)
+  async revokeSession(id: string, now: Date) {
+    await this.db
+      .update(session)
+      .set({ revokedAt: now })
+      .where(and(eq(session.id, id), isNull(session.revokedAt)));
+  }
+
   // 더 늦은 만료로만 바꾼다. 동시 요청 중 늦게 도착한 옛 값이 새 값을 덮어쓰지 않게
   async extendExpiresAt(id: string, expiresAt: Date) {
     await this.db

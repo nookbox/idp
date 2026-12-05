@@ -1,7 +1,7 @@
-import { env } from '@/config/oidc-config';
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   Post,
   Req,
@@ -11,33 +11,18 @@ import {
 import { ThrottleBucket } from '@/common/throttler/throttle-bucket.decorator';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import {
-  OTP_SEND_THROTTLE,
-  SESSION_COOKIE,
-} from '../constants/auth.constants';
+import { OTP_SEND_THROTTLE } from '../constants/auth.constants';
 import { LoginBodyDto } from '../dto/login.dto';
 import { RecoveryConfirmBodyDto } from '../dto/recovery-confirm.dto';
 import { SignupBodyDto } from '../dto/signup.dto';
 import { ConfirmEmailVerificationBodyDto } from '../dto/verify-email.dto';
 import { WebOriginGuard } from '../guards/web-origin.guard';
 import { AuthService } from '../services/auth.service';
-import { IssuedSession } from '../types/auth.types';
-import { readSessionToken } from '../utils/session-cookie';
-
-// Secure 를 끄는 건 로컬 개발(http://localhost)뿐. 그 밖의 http issuer 에서도 Secure 를 붙인다
-// (Safari 등은 http://localhost 에서 Secure 쿠키를 저장하지 않아 개발 때만 예외)
-const issuerHost = new URL(env.OIDC_ISSUER).hostname;
-const SECURE_COOKIE = !['localhost', '127.0.0.1'].includes(issuerHost);
-
-function setSessionCookie(res: Response, issued: IssuedSession) {
-  res.cookie(SESSION_COOKIE, issued.token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: SECURE_COOKIE,
-    path: '/',
-    expires: issued.cookieExpiresAt,
-  });
-}
+import {
+  clearSessionCookie,
+  readSessionToken,
+  setSessionCookie,
+} from '../utils/session-cookie';
 
 @Controller('auth')
 @UseGuards(WebOriginGuard)
@@ -85,6 +70,20 @@ export class AuthController {
       readSessionToken(req),
       body.code,
     );
+  }
+
+  // 세션 폐기 + 쿠키 삭제. 세션이 없어도 204 (멱등)
+  @Post('logout')
+  @HttpCode(204)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.authService.logout(readSessionToken(req));
+    clearSessionCookie(res);
+  }
+
+  // 지금 로그인한 사람 (없으면 401). GET 이라 WebOriginGuard 는 통과시킨다
+  @Get('me')
+  me(@Req() req: Request) {
+    return this.authService.me(readSessionToken(req));
   }
 
   // 되찾기 확인 (세션 없음) → 새 세션

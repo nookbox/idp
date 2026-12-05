@@ -11,7 +11,7 @@ import { SignupBodyDto } from '../dto/signup.dto';
 import { AuthManager } from '../managers/auth.manager';
 import { EmailVerificationManager } from '../managers/email-verification.manager';
 import { SessionManager } from '../managers/session.manager';
-import { IssuedSession, SignupResult } from '../types/auth.types';
+import { IssuedSession, Me, SignupResult } from '../types/auth.types';
 
 @Injectable()
 export class AuthService {
@@ -88,6 +88,22 @@ export class AuthService {
       body.name.trim(),
     );
     return this.authManager.createSession(found!.id);
+  }
+
+  // 로그아웃: 세션 없어도 성공 (멱등)
+  logout(token: string | undefined) {
+    return this.sessionManager.revoke(token);
+  }
+
+  // web 이 "누가 로그인했나"·미인증 뱃지를 보여줄 때
+  async me(token: string | undefined): Promise<Me> {
+    const { user } = await this.requireSession(token);
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      emailVerified: user.emailVerified,
+    };
   }
 
   private async requireSession(token: string | undefined) {

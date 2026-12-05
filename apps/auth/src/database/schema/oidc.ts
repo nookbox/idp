@@ -7,6 +7,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import type { JWK } from 'jose';
 import { user } from './auth';
 import { timestamps } from './timestamps';
@@ -24,6 +25,11 @@ export const oidcClients = pgTable('oidc_clients', {
   clientId: text('client_id').primaryKey(),
   clientSecretHash: text('client_secret_hash').notNull(),
   redirectUris: text('redirect_uris').array().notNull(),
+  // RP-Initiated Logout 후 돌아갈 주소들. end_session 의 post_logout_redirect_uri 와 정확 일치만 허용 (9-5)
+  postLogoutRedirectUris: text('post_logout_redirect_uris')
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
   name: text('name').notNull(), // RP client name
   skipConsent: boolean('skip_consent').default(false).notNull(),
   ...timestamps,

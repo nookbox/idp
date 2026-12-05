@@ -10,6 +10,11 @@ import {
 import { SessionsRepository } from '../repositories/sessions.repository';
 import { CurrentSession } from '../types/auth.types';
 
+// 쿠키엔 원문, DB 엔 sha256 해시만
+function hashToken(token: string) {
+  return crypto.createHash('sha256').update(token).digest('base64url');
+}
+
 // 세션 쿠키 → "지금 로그인한 사람". /authorize·동의 API 가 쓴다
 @Injectable()
 export class SessionManager {
@@ -24,12 +29,9 @@ export class SessionManager {
   ): Promise<CurrentSession | null> {
     if (!token) return null;
 
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(token)
-      .digest('base64url');
-    const found =
-      await this.sessionsRepository.findSessionByTokenHash(tokenHash);
+    const found = await this.sessionsRepository.findSessionByTokenHash(
+      hashToken(token),
+    );
     if (!found || found.revokedAt) return null;
 
     const now = Date.now();
@@ -41,6 +43,32 @@ export class SessionManager {
 
     const session = await this.extendIfDue(found, now, absoluteEnd);
     return { user, session };
+  }
+
+  // POST /api/auth/logout: 쿠키의 세션 폐기. 만료됐어도 행이 있으면 폐기, 없으면 아무것도 안 함 (멱등)
+  async revoke(token: string | undefined) {
+    if (!token) return;
+    const found = await this.sessionsRepository.findSessionByTokenHash(
+      hashToken(token),
+    );
+    if (found)
+      await this.sessionsRepository.revokeSession(found.id, new Date());
+  }
+
+  // end_session: 쿠키의 세션이 그 사용자(id_token_hint 의 sub)의 것일 때만 폐기. 폐기했으면 true
+  // 다른 사람의 hint 로 지금 사용자를 로그아웃시키지 않는다.
+  // authenticate 를 안 쓴다: 밴·만료 세션도 행은 폐기해야 해서 (밴이 풀리면 다시 살아나지 않게). 연장도 안 함
+  async revokeIfOwnedBy(
+    token: string | undefined,
+    userId: string,
+  ): Promise<boolean> {
+    if (!token) return false;
+    const found = await this.sessionsRepository.findSessionByTokenHash(
+      hashToken(token),
+    );
+    if (!found || found.userId !== userId) return false;
+    await this.sessionsRepository.revokeSession(found.id, new Date());
+    return true;
   }
 
   // sliding: 마지막 연장(= expires_at - 7일) 후 하루 넘었을 때만 UPDATE. 30일 상한은 못 넘음

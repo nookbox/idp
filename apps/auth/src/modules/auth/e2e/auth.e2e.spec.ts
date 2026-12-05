@@ -267,4 +267,90 @@ describe('회원가입 + 로그인 (e2e)', () => {
     expect(legacy.passwordHash).toBeNull();
     expect(legacy.name).toBe('legacy');
   });
+
+  // 쿠키(idp_session=...) 로 세션 행 찾기
+  async function sessionByCookie(cookie: string) {
+    const [row] = await db
+      .select()
+      .from(session)
+      .where(
+        eq(session.tokenHash, hashOf(cookie.slice('idp_session='.length))),
+      );
+    return row;
+  }
+
+  async function loginCookieOf(email: string) {
+    const res = await login({ email, password: PASSWORD });
+    expect(res.status).toBe(204);
+    return sessionCookie(res)!.split(';')[0];
+  }
+
+  function logout(cookie?: string, origin: string | null = WEB_URL) {
+    const req = request(app.getHttpServer()).post('/api/auth/logout');
+    if (origin) req.set('Origin', new URL(origin).origin);
+    if (cookie) req.set('Cookie', cookie);
+    return req.send();
+  }
+
+  it('10. POST /logout → 204 + 쿠키 삭제 + 세션 폐기', async () => {
+    const email = await signupUser();
+    const cookie = await loginCookieOf(email);
+
+    const res = await logout(cookie);
+
+    expect(res.status).toBe(204);
+    const cleared = sessionCookie(res);
+    expect(cleared).toMatch(/^idp_session=;/);
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/i);
+    expect((await sessionByCookie(cookie)).revokedAt).not.toBeNull();
+
+    // 폐기된 쿠키로는 /me 도 401
+    const me = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Cookie', cookie);
+    expect(me.status).toBe(401);
+  });
+
+  it('11. POST /logout: 다른 Origin·Origin 없음 → 403, 세션 그대로', async () => {
+    const email = await signupUser();
+    const cookie = await loginCookieOf(email);
+
+    for (const origin of ['https://evil.example', null]) {
+      const res = await logout(cookie, origin);
+      expect(res.status).toBe(403);
+      expect(sessionCookie(res)).toBeUndefined();
+    }
+    expect((await sessionByCookie(cookie)).revokedAt).toBeNull();
+  });
+
+  it('12. POST /logout: 세션 없어도(쿠키 없음·엉터리·이미 폐기) 204', async () => {
+    const email = await signupUser();
+    const cookie = await loginCookieOf(email);
+    expect((await logout(cookie)).status).toBe(204);
+
+    for (const c of [undefined, 'idp_session=not-a-real-token', cookie]) {
+      expect((await logout(c)).status).toBe(204);
+    }
+  });
+
+  it('13. GET /me: 로그인 → { id, email, name, emailVerified }, 미로그인 → 401', async () => {
+    const email = await signupUser();
+    const cookie = await loginCookieOf(email);
+
+    // GET 이라 Origin 없이도 된다
+    const res = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Cookie', cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      id: await userIdOf(email),
+      email,
+      name: '테스트',
+      emailVerified: false,
+    });
+
+    const anon = await request(app.getHttpServer()).get('/api/auth/me');
+    expect(anon.status).toBe(401);
+  });
 });

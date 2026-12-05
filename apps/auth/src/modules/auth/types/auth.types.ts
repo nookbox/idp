@@ -16,3 +16,11 @@ export type IssuedSession = { token: string; cookieExpiresAt: Date };
 export type SignupResult =
   | { status: 'created'; emailSent: boolean; session: IssuedSession }
   | { status: 'recovery'; emailSent: boolean };
+
+/** GET /api/auth/me 응답 */
+export type Me = {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified: boolean;
+};

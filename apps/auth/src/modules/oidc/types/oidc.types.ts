@@ -28,3 +28,12 @@ export type IssueRefreshTokenInput = {
   scope: string;
   familyId?: string;
 };
+
+/**
+ * end_session 판단 결과.
+ * confirm = hint 없음·못 믿음 → web 확인 화면 (세션 그대로, RP 주소·state 버림)
+ * logout  = hint 유효 → sub 의 세션이면 폐기하고 redirectUri(없으면 web 완료 화면)로
+ */
+export type EndSessionDecision =
+  | { kind: 'confirm' }
+  | { kind: 'logout'; userId: string; redirectUri?: string };
