@@ -66,7 +66,7 @@
 | ① DB | ✅ 2026-12-05 | migration `0015_heavy_blazing_skull.sql`, argon2 설치. 운영 배포 시 마이그레이션과 새 앱을 바로 이어서(옛 앱이 지운 `role` 컬럼 SELECT) |
 | ② 가입·로그인 API | ✅ 2026-12-06 | `apps/auth/src/modules/auth/`, `POST /api/auth/signup`(201, 지금은 세션 없음 → ⑤ 에서 세션 발급으로 바뀜), `POST /api/auth/login`(204 + `idp_session` 쿠키). e2e `modules/auth/e2e/auth.e2e.spec.ts` 9개. 보류: lower(email) UNIQUE 인덱스(운영 예전 데이터 충돌 우려) |
 | ③ /authorize 세션 | ✅ 2026-12-06 | `SessionManager.authenticate`(CurrentUserReader 삭제), 미로그인 → web `/login?return_to=`, `prompt=none` 지원, `DEV_LOGIN_USER_ID`·`seed-dev-user.ts` 제거, 쿠키 수명 30일(미사용 7일은 DB). 동의 경로 `auth_time` 버그 수정. e2e `oidc/e2e/session.e2e.spec.ts` 16개, helpers 가 실제 사용자로 로그인. 보류: `prompt=login`·`max_age`(SPEC 운영 기능), return_to 주소 검사는 ④ web 에서 |
-| ⑤ 이메일 인증 OTP | 다음 | 결정은 SPEC §2 "이메일 인증/OTP — 2026-12-06 학습자 결정" |
+| ⑤ 이메일 인증 OTP | ✅ 2026-12-06 | migration `0016_clumsy_eddie_brock.sql`(`email_verification`: 사용자당 1행, `purpose` verify/recover, 소비·5회 초과는 행을 안 지우고 `code_hash=null`/`attempts`). API: `POST /api/auth/signup`(새 계정 → 세션+OTP, 미인증·비밀번호 없는 계정 → 되찾기 OTP만, 응답 `{status, emailSent}`), `POST /api/auth/email-verification/send`·`confirm`(세션 필요), `POST /api/auth/recovery/confirm`. 발송은 원자적 claim → 메일 → 실패 시 release. 가입·재전송은 IP 버킷 공유(`@ThrottleBucket('otp-send')`). 로그인은 user 행 `FOR SHARE` 로 동시 되찾기와 직렬화. 되찾기 때 미사용 authorization code 도 삭제. e2e `modules/auth/e2e/email-verification.e2e.spec.ts` 17개. rp-guide 에 `sub`·`email_verified` 규칙. 보류: refresh rotation·/authorize code 발급과 되찾기의 동시 경합, 되찾기 코드 시도횟수·하루 발송 소진 DoS (SPEC 운영 기능) |
 | ④ logout + web 화면 | 마지막 | |
 
-전체 테스트 86개 통과(2026-12-06).
+전체 테스트 103개 통과(2026-12-06, ⑤ 후).

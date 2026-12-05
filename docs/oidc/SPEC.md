@@ -70,6 +70,8 @@
 - **OIDC 운영 기능** (Phase 1 로 id_token 을 실제 발급해 본 뒤):
   - [ ] `POST /revoke` (RFC 7009) + discovery `revocation_endpoint` — RP 가 자기 refresh token 을 폐기하는 문. 2026-12-05 보류: 계획된 RP(shop·다이어리)가 IdP 토큰을 안 들면 불필요. RP 가 IdP refresh token 을 들게 되면(IdP 토큰으로 API 호출, 또는 갱신 때 IdP 에 밴 여부 확인) 구현
   - [ ] `prompt=login`·`max_age` (OIDC Core §15.1 OP 필수 구현) — 2026-12-06 Codex 리뷰(단계 9 조각 ③)에서 지적, 보류. 지금은 무시됨(`max_age` 는 DTO whitelist 로 버려짐). 그냥 로그인 화면으로 보내면 복귀한 `return_to` 에도 `prompt=login` 이 남아 **무한 루프** → "이 요청 이후에 로그인했나" 판단 장치 필요(예: 로그인 화면이 `return_to` 에서 prompt 를 빼고 돌려보내기, 또는 요청 시각 vs `auth_time` 비교). `max_age` 는 `auth_time + max_age < 지금` 이면 재로그인, id_token 에 `auth_time` 필수. 학습자와 설계 후 구현. `prompt=none`(login_required·consent_required·다른 값과 같이 오면 invalid_request)은 조각 ③ 에서 구현
+  - [ ] 되찾기 vs 동시 토큰 발급 경합 — 2026-12-06 Codex 리뷰(단계 9 조각 ⑤)에서 지적, 보류. 로그인은 user 행 `FOR SHARE` 로 막았지만, refresh rotation(사용 처리 ~ 새 토큰 INSERT 사이)·`/authorize` code 발급(세션 확인 ~ INSERT 사이)에 되찾기가 끼면 선점자 토큰 1개가 살아남을 수 있음(ms 단위 창). 동의 철회와 refresh 사이에도 같은 부류. 할 때: 사용자별 auth version(되찾기·밴 때 +1, 발급·rotation 이 같은 버전일 때만 INSERT)
+  - [ ] 되찾기 남용(DoS) — 2026-12-06 보류. 아무나 `/recovery/confirm` 으로 남의 되찾기 코드 시도횟수 5번을 태우거나, 선점자가 재전송으로 그 이메일의 하루 5통을 써 버릴 수 있음(탈취는 아님, 진짜 주인이 하루 못 되찾음). 할 때: confirm IP throttle, Turnstile, 되찾기 발송은 하루 상한 따로
   - [ ] 서명키 교체(rotation) — 새 키 비활성 추가 → RP 캐시 갱신 대기 → 활성 전환 → 옛 키는 토큰 만료 후 삭제. 준비된 것: /jwks 가 옛 키 포함, `active` 기본값 false (2026-10-20 단계 3)
 
 ### 범위 밖 (YAGNI)
@@ -206,7 +208,7 @@ better-auth 테이블은 2026-10-19 에 `user` 만 남기고 제거.
 
 ## 7. 진행 상태
 
-- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료. 2026-12-06: 로그인/세션 조각 ①②③ 완료, 다음 ⑤ 이메일 인증 OTP → ④ logout + web. 진행표는 [stages/stage-9-login-logout.md](stages/stage-9-login-logout.md) "진행 기록") (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
+- 현재 단계: **단계 9 refresh/logout — 진행 중** (2026-12-05: 발급·rotation·재사용 감지 완료. 2026-12-06: 로그인/세션 조각 ①②③ 완료, ⑤ 이메일 인증 OTP 완료, 다음 ④ logout + web. 진행표는 [stages/stage-9-login-logout.md](stages/stage-9-login-logout.md) "진행 기록") (단계 8 은 2026-11-24 완료) (로그인/세션은 당겨오지 않음, 2026-10-20 결정)
 - 학습 브랜치: `feature/oidc` (별도 브랜치 없이 진행)
 
 | 단계 | 상태 |
