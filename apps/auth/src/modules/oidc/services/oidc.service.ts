@@ -5,7 +5,9 @@ import type { Request } from 'express';
 import { AuthorizeQueryDto } from '../dto/authorize-query.dto';
 import { ConsentBodyDto } from '../dto/consent.dto';
 import { OidcManager } from '../managers/oidc.manager';
-import { CurrentUserReader } from '../readers/current-user.reader';
+import { SessionManager } from '../../auth/managers/session.manager';
+import { CurrentSession } from '../../auth/types/auth.types';
+import { readSessionToken } from '../../auth/utils/session-cookie';
 import { OidcReader } from '../readers/oidc.reader';
 import type {
   AccessTokenSubject,
@@ -19,7 +21,7 @@ export class OidcService implements OnModuleInit {
   constructor(
     private readonly manager: OidcManager,
     private readonly reader: OidcReader,
-    private readonly currentUserReader: CurrentUserReader,
+    private readonly sessionManager: SessionManager,
   ) {}
 
   // 서버가 뜨기 전 데이터베이스 연결 확인, 초기 데이터 적재 등 수행
@@ -36,8 +38,9 @@ export class OidcService implements OnModuleInit {
     return this.manager.validateAuthorizeRequest(ctx, query);
   }
 
-  getCurrentUser(req: Request) {
-    return this.currentUserReader.getCurrentUser(req);
+  // IdP 세션 쿠키 → 로그인한 사용자 + 세션 (미로그인이면 null)
+  getCurrentSession(req: Request): Promise<CurrentSession | null> {
+    return this.sessionManager.authenticate(readSessionToken(req));
   }
 
   needsConsent(clientId: string, userId: string, scope: string) {
@@ -48,8 +51,13 @@ export class OidcService implements OnModuleInit {
     return this.manager.makeConsentUrl(query, userId);
   }
 
-  decideConsent(ctx: RequestContext, body: ConsentBodyDto, userId: string) {
-    return this.manager.decideConsent(ctx, body, userId);
+  decideConsent(
+    ctx: RequestContext,
+    body: ConsentBodyDto,
+    userId: string,
+    authTime: Date,
+  ) {
+    return this.manager.decideConsent(ctx, body, userId, authTime);
   }
 
   issueAuthorizationCode(input: IssueCodeInput) {

@@ -1,9 +1,13 @@
 import 'dotenv/config';
 
 import { AppModule } from '@/app.module';
-import type { INestApplication } from '@nestjs/common';
+import { DATABASE, type Database } from '@/database/database.types';
+import { oidcAuthorizationCodes, user } from '@/database/schema';
+import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import argon2 from 'argon2';
 import * as crypto from 'crypto';
+import { inArray } from 'drizzle-orm';
 import request, { type Response } from 'supertest';
 
 // OIDC e2e 공통 도우미. 각 *.e2e.spec.ts 가 import 해서 쓴다.
@@ -13,7 +17,15 @@ export const CLIENT_ID = process.env.CLIENT_ID!;
 export const CLIENT_SECRET = process.env.CLIENT_SECRET!;
 export const REDIRECT_URI = 'http://localhost:4000/callback';
 
-// 진짜 서버를 띄운다 (main.ts 와 같게 /api prefix). 파일마다 beforeAll 에서 한 번
+const TEST_PASSWORD = 'e2e-test-password';
+
+// 이 테스트 파일에서 만든 사용자 (closeTestApp 에서 지움)
+const createdUserIds: string[] = [];
+// 앱마다 기본으로 로그인해 둔 사용자의 쿠키 (getCode 등이 씀)
+const defaultCookies = new WeakMap<INestApplication, string>();
+
+// 진짜 서버를 띄운다 (main.ts 와 같게 /api prefix). 파일마다 beforeAll 에서 한 번.
+// 테스트 사용자 하나를 만들어 로그인해 둔다 → loginCookie(app) 로 꺼내 씀
 export async function createTestApp(): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
@@ -21,8 +33,60 @@ export async function createTestApp(): Promise<INestApplication> {
 
   const app = moduleRef.createNestApplication();
   app.setGlobalPrefix('api', { exclude: ['health'] });
+  // main.ts 와 같은 전역 ValidationPipe (DTO 검사가 테스트에서도 돌게)
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: false,
+      transform: true,
+    }),
+  );
   await app.init();
+
+  const { cookie } = await createLoggedInUser(app);
+  defaultCookies.set(app, cookie);
   return app;
+}
+
+// 테스트 사용자를 정리하고 앱을 닫는다. afterAll 에서 app.close() 대신
+export async function closeTestApp(app: INestApplication) {
+  if (createdUserIds.length > 0) {
+    const db = app.get<Database>(DATABASE);
+    // code 는 user 를 cascade 없이 참조해서 먼저 지운다 (session·refresh token·동의는 cascade)
+    await db
+      .delete(oidcAuthorizationCodes)
+      .where(inArray(oidcAuthorizationCodes.userId, createdUserIds));
+    await db.delete(user).where(inArray(user.id, createdUserIds));
+  }
+  await app.close();
+}
+
+// createTestApp 이 로그인해 둔 사용자의 쿠키 ('idp_session=...')
+export function loginCookie(app: INestApplication): string {
+  return defaultCookies.get(app)!;
+}
+
+// 새 사용자를 만들고 진짜 POST /api/auth/login 으로 로그인한다
+export async function createLoggedInUser(app: INestApplication) {
+  const db = app.get<Database>(DATABASE);
+  const userId = crypto.randomUUID();
+  await db.insert(user).values({
+    id: userId,
+    name: 'E2E User',
+    email: `e2e-${userId}@test.local`,
+    passwordHash: await argon2.hash(TEST_PASSWORD),
+  });
+  createdUserIds.push(userId);
+
+  const res = await request(app.getHttpServer())
+    .post('/api/auth/login')
+    .set('Origin', new URL(process.env.WEB_URL!).origin)
+    .send({ email: `e2e-${userId}@test.local`, password: TEST_PASSWORD });
+  expect(res.status).toBe(204);
+
+  const raw = res.headers['set-cookie'] as unknown as string[];
+  const setCookie = raw.find((c) => c.startsWith('idp_session='))!;
+  return { userId, cookie: setCookie.split(';')[0], setCookie };
 }
 
 export function createPkce() {
@@ -44,6 +108,7 @@ export async function getCode(
   // ① 보내기: 서버에 /authorize 요청 (컨트롤러의 @Query 가 이걸 받음)
   const res = await request(app.getHttpServer())
     .get('/api/oidc/authorize')
+    .set('Cookie', loginCookie(app)) // 로그인한 브라우저
     .query({
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,

@@ -5,7 +5,9 @@ import {
   CLIENT_ID,
   CLIENT_SECRET,
   createPkce,
+  closeTestApp,
   createTestApp,
+  loginCookie,
   getCode,
   postToken,
   REDIRECT_URI,
@@ -21,7 +23,7 @@ describe('OIDC refresh token (e2e)', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    await closeTestApp(app);
   });
 
   function postRefresh(refreshToken: string) {
@@ -35,6 +37,7 @@ describe('OIDC refresh token (e2e)', () => {
   function revokeConsent() {
     return request(app.getHttpServer())
       .delete(`/api/oidc/consents/${CLIENT_ID}`)
+      .set('Cookie', loginCookie(app))
       .set('Origin', WEB_URL);
   }
 

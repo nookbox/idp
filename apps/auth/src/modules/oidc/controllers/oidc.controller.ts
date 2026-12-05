@@ -80,20 +80,42 @@ export class OidcController {
       });
     }
 
-    const currentUser = await this.oidcService.getCurrentUser(req);
-
-    if (!currentUser) {
+    // prompt=none 은 다른 값과 같이 오면 invalid_request (OIDC Core §3.1.2.1)
+    // prompt=login·max_age 는 아직 미구현 (SPEC 단계 9 보류 항목)
+    const prompts = query.prompt?.split(' ').filter(Boolean) ?? [];
+    if (prompts.includes('none') && prompts.length > 1) {
       return this.redirectRP(res, query.redirect_uri, {
-        error: 'login_required',
+        error: 'invalid_request',
         state: query.state,
       });
     }
+
+    const current = await this.oidcService.getCurrentSession(req);
+
+    if (!current) {
+      // prompt=none 은 화면을 띄우면 안 되니 RP 에 에러로 (OIDC Core §3.1.2.6)
+      if (prompts.includes('none')) {
+        return this.redirectRP(res, query.redirect_uri, {
+          error: 'login_required',
+          state: query.state,
+        });
+      }
+      // web 로그인 화면으로. 로그인 후 이 /authorize 주소 그대로 돌아온다
+      return res.redirect(302, this.makeLoginUrl(req));
+    }
+    const currentUser = current.user;
 
     const needsConsent = await this.oidcService.needsConsent(
       query.client_id,
       currentUser.id,
       result.scope,
     );
+    if (needsConsent && prompts.includes('none')) {
+      return this.redirectRP(res, query.redirect_uri, {
+        error: 'consent_required',
+        state: query.state,
+      });
+    }
     // 동의가 필요하면 code 대신 web 의 동의 화면으로 (요청은 서명해서 URL 에 싣는다)
     if (needsConsent) {
       return res.redirect(
@@ -109,7 +131,7 @@ export class OidcController {
       scope: result.scope,
       nonce: query.nonce,
       codeChallenge: result.codeChallenge,
-      authTime: new Date(),
+      authTime: current.session.authTime, // 실제로 로그인(비밀번호 확인)한 시각
     });
 
     return this.redirectRP(res, query.redirect_uri, {
@@ -135,15 +157,16 @@ export class OidcController {
       return res.status(403).json({ error: 'access_denied' });
     }
 
-    const currentUser = await this.oidcService.getCurrentUser(req);
-    if (!currentUser) {
+    const current = await this.oidcService.getCurrentSession(req);
+    if (!current) {
       return res.status(401).json({ error: 'login_required' });
     }
 
     const result = await this.oidcService.decideConsent(
       ctx,
       body,
-      currentUser.id,
+      current.user.id,
+      current.session.authTime,
     );
 
     // 서명 깨짐·만료·scope 벗어남 등. 이유는 로그에만, 응답은 invalid_request 하나로
@@ -346,11 +369,21 @@ export class OidcController {
       return res.status(403).json({ error: 'access_denied' });
     }
 
-    const currentUser = await this.oidcService.getCurrentUser(req);
+    const currentUser = (await this.oidcService.getCurrentSession(req))?.user;
     if (!currentUser) return res.status(401).json({ error: 'login_required' });
 
     await this.oidcService.revokeConsent(currentUser.id, clientId);
     return res.status(204).send();
+  }
+
+  // web 로그인 화면 주소. return_to = 지금 받은 /authorize 주소 그대로 (쿼리 원문 유지 — DTO 는 모르는 값을 버려서)
+  // return_to 가 우리 /authorize 로 시작하는지는 그 값으로 이동하는 쪽(web)이 검사한다
+  private makeLoginUrl(req: Request) {
+    const idx = req.originalUrl.indexOf('?');
+    const search = idx >= 0 ? req.originalUrl.slice(idx) : '';
+    const url = new URL('/login', env.WEB_URL);
+    url.searchParams.set('return_to', `${env.OIDC_ISSUER}/authorize${search}`);
+    return url.toString();
   }
 
   private redirectRP(

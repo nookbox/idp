@@ -385,6 +385,7 @@ export class OidcManager {
     ctx: RequestContext,
     body: ConsentBodyDto,
     userId: string,
+    authTime: Date, // 세션의 로그인 시각 → code·id_token 의 auth_time
   ) {
     const query = this.verifyConsentQuery(body.oauth_query, userId);
     if (typeof query === 'string') {
@@ -435,7 +436,7 @@ export class OidcManager {
       scope: grantedScope, // 토큰 scope = 이번에 허락받은 것
       nonce: query.nonce,
       codeChallenge: valid.codeChallenge,
-      authTime: new Date(),
+      authTime, // 세션의 로그인 시각 (동의한 시각 아님)
     });
 
     return {

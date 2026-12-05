@@ -7,6 +7,7 @@ import { OidcReader } from '../readers/oidc.reader';
 import {
   REDIRECT_URI,
   createPkce,
+  closeTestApp,
   createTestApp,
   getCode,
   postToken,
@@ -21,7 +22,7 @@ describe('OIDC /userinfo (e2e)', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    await closeTestApp(app);
   });
 
   it('10. /userinfo 정상 → 200, sub 가 id_token 의 sub 와 같다', async () => {

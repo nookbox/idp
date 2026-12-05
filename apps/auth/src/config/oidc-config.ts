@@ -24,8 +24,6 @@ const schema = z.object({
 
   // 동의 화면이 있는 web 주소. 동의 URL 을 만들 때, 그리고 POST /consent 의 Origin 검사에 쓴다
   WEB_URL: z.url('WEB_URL 이 없거나 URL 형식이 아닙니다'),
-
-  DEV_LOGIN_USER_ID: z.string().optional(), // 개발 환경에서 로그인할 사용자 ID
 });
 
 const parsed = schema.safeParse(process.env);

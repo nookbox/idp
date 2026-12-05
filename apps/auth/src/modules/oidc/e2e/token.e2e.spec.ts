@@ -12,6 +12,7 @@ import {
   CLIENT_SECRET,
   REDIRECT_URI,
   createPkce,
+  closeTestApp,
   createTestApp,
   getCode,
   postToken,
@@ -28,7 +29,7 @@ describe('OIDC /token (e2e)', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    await closeTestApp(app);
   });
 
   it('1. 정상 → 200, id_token·access_token, Cache-Control: no-store', async () => {

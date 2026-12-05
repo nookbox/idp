@@ -1,14 +1,25 @@
 import 'dotenv/config'; // env 검사(oidc-config)보다 먼저 .env 를 읽어야 해서 맨 위
 
 import { DATABASE, type Database } from '@/database/database.types';
-import { oidcAuthorizationCodes, oidcClients } from '@/database/schema';
+import {
+  oidcAuthorizationCodes,
+  oidcClients,
+  session,
+} from '@/database/schema';
 import type { INestApplication } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import * as jose from 'jose';
 import request from 'supertest';
-import { REDIRECT_URI, createPkce, createTestApp } from './helpers';
+import {
+  REDIRECT_URI,
+  closeTestApp,
+  createLoggedInUser,
+  createPkce,
+  createTestApp,
+  loginCookie,
+} from './helpers';
 
 // 동의 화면(web) 주소. /authorize 가 동의가 필요하면 여기로 보낸다
 import { WEB_URL } from './helpers';
@@ -39,15 +50,18 @@ describe('OIDC consent (e2e)', () => {
 
   // RP 가 브라우저를 /authorize 로 보내는 것
   function authorize(clientId: string, scope: string, codeChallenge: string) {
-    return request(app.getHttpServer()).get('/api/oidc/authorize').query({
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      response_type: 'code',
-      scope,
-      state: 'state-123',
-      code_challenge: codeChallenge,
-      code_challenge_method: 'S256',
-    });
+    return request(app.getHttpServer())
+      .get('/api/oidc/authorize')
+      .set('Cookie', loginCookie(app)) // 로그인한 브라우저
+      .query({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        scope,
+        state: 'state-123',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+      });
   }
 
   // 동의 화면(web)이 [허용]/[거부] 때 보내는 요청.
@@ -59,6 +73,7 @@ describe('OIDC consent (e2e)', () => {
   }) {
     return request(app.getHttpServer())
       .post('/api/oidc/consent')
+      .set('Cookie', loginCookie(app))
       .set('Origin', WEB_URL) // CSRF 방어: 우리 web 에서 온 요청만
       .send(body);
   }
@@ -103,7 +118,7 @@ describe('OIDC consent (e2e)', () => {
         .delete(oidcClients)
         .where(inArray(oidcClients.clientId, createdClientIds));
     }
-    await app.close();
+    await closeTestApp(app);
   });
 
   it('1. 처음 보는 user+client → code 대신 동의 화면으로 302', async () => {
@@ -340,6 +355,7 @@ describe('OIDC consent (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/oidc/consent')
+      .set('Cookie', loginCookie(app))
       .set('Origin', 'https://evil.example')
       .send({
         oauth_query: oauthQuery,
@@ -372,6 +388,7 @@ describe('OIDC consent (e2e)', () => {
     // 동의 철회
     const deleteConsentRes = await request(app.getHttpServer())
       .delete(`/api/oidc/consents/${clientId}`)
+      .set('Cookie', loginCookie(app))
       .set('Origin', WEB_URL);
 
     expect(deleteConsentRes.status).toBe(204);
@@ -396,6 +413,7 @@ describe('OIDC consent (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .delete(`/api/oidc/consents/${clientId}`)
+      .set('Cookie', loginCookie(app))
       .set('Origin', 'https://evil.example');
 
     expect(res.status).toBe(403);
@@ -406,10 +424,65 @@ describe('OIDC consent (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .delete(`/api/oidc/consents/${clientId}`)
+      .set('Cookie', loginCookie(app))
       .set('Origin', WEB_URL);
 
     expect(res.status).toBe(204);
   });
 
-  it.todo('14. 로그인 안 한 상태로 철회 → 401 (세션 생기면, Phase 2)');
+  it('15. 동의 화면을 거쳐 받은 id_token 의 auth_time = 로그인한 시각 (동의한 시각 아님)', async () => {
+    const { cookie } = await createLoggedInUser(app);
+    // 1시간 전에 로그인한 세션으로 만든다
+    const authTime = new Date(Date.now() - 60 * 60 * 1000);
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(cookie.slice('idp_session='.length))
+      .digest('base64url');
+    await db
+      .update(session)
+      .set({ authTime })
+      .where(eq(session.tokenHash, tokenHash));
+
+    const clientId = await registerClient();
+    const { codeChallenge, codeVerifier } = createPkce();
+    const authorizeRes = await request(app.getHttpServer())
+      .get('/api/oidc/authorize')
+      .set('Cookie', cookie)
+      .query({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        scope: 'openid',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+      });
+    const oauthQuery = new URL(authorizeRes.headers.location).search.slice(1);
+
+    const consentRes = await request(app.getHttpServer())
+      .post('/api/oidc/consent')
+      .set('Origin', WEB_URL)
+      .set('Cookie', cookie)
+      .send({ oauth_query: oauthQuery, accept: true, scope: 'openid' });
+    const code = new URL(consentRes.body.url).searchParams.get('code')!;
+    const tokenRes = await postToken(clientId, code, codeVerifier);
+
+    expect(jose.decodeJwt(tokenRes.body.id_token).auth_time).toBe(
+      Math.floor(authTime.getTime() / 1000),
+    );
+  });
+
+  it('14. 로그인 안 한 상태로 철회·동의 → 401', async () => {
+    const clientId = await registerClient();
+
+    const revoke = await request(app.getHttpServer())
+      .delete(`/api/oidc/consents/${clientId}`)
+      .set('Origin', WEB_URL); // 쿠키 없음
+    const consent = await request(app.getHttpServer())
+      .post('/api/oidc/consent')
+      .set('Origin', WEB_URL) // 쿠키 없음
+      .send({ oauth_query: 'x', accept: false });
+
+    expect(revoke.status).toBe(401);
+    expect(consent.status).toBe(401);
+  });
 });

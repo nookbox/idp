@@ -30,4 +30,9 @@ export class AuthorizeQueryDto {
   @IsOptional()
   @IsString()
   nonce?: string;
+
+  // 'none' = 화면 없이 확인만 (미로그인·미동의면 화면 대신 RP 로 에러). OIDC Core §3.1.2.1
+  @IsOptional()
+  @IsString()
+  prompt?: string;
 }

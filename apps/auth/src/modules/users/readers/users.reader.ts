@@ -10,4 +10,9 @@ export class UsersReader {
   getUser(userId: string): Promise<User | null> {
     return this.repo.findUserById(userId);
   }
+
+  // email 은 normalizeEmail 을 거친 값
+  getUserByEmail(email: string): Promise<User | null> {
+    return this.repo.findUserByEmail(email);
+  }
 }

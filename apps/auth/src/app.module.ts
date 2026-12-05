@@ -9,6 +9,7 @@ import {
 
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health.controller';
+import { AuthModule } from './modules/auth/auth.module';
 import { AvatarsModule } from './modules/avatars/avatars.module';
 import { OidcModule } from './modules/oidc/oidc.module';
 
@@ -25,6 +26,7 @@ import { OidcModule } from './modules/oidc/oidc.module';
     }),
     DatabaseModule,
     AvatarsModule,
+    AuthModule,
     OidcModule,
   ],
   controllers: [HealthController],
