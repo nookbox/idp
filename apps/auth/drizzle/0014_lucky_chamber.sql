@@ -1,0 +1,1 @@
+ALTER TABLE "oidc_refresh_tokens" ADD COLUMN "used_at" timestamp with time zone;

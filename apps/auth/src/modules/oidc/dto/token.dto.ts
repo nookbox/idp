@@ -17,6 +17,11 @@ export class TokenRequestDto {
   @IsString()
   @IsOptional()
   code_verifier?: string;
+
+  // grant_type=refresh_token 일 때만
+  @IsString()
+  @IsOptional()
+  refresh_token?: string;
 }
 
 export class TokenResDto {

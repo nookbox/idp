@@ -9,6 +9,7 @@ import {
   OidcConsentRow,
   oidcConsents,
   oidcRefreshTokens,
+  OidcRefreshTokenRow,
   RefreshTokenInsert,
 } from '@/database/schema';
 import { Inject, Injectable } from '@nestjs/common';
@@ -65,8 +66,49 @@ export class OidcRepository {
     await this.db.insert(oidcAuthorizationCodes).values(values);
   }
 
+  // ─────────────────────────────────────────
+  // refresh token
+  // ─────────────────────────────────────────
   async insertRefreshToken(values: RefreshTokenInsert) {
     await this.db.insert(oidcRefreshTokens).values(values);
+  }
+
+  async findRefreshTokenByHash(
+    tokenHash: string,
+  ): Promise<OidcRefreshTokenRow | null> {
+    const [row] = await this.db
+      .select()
+      .from(oidcRefreshTokens)
+      .where(eq(oidcRefreshTokens.tokenHash, tokenHash))
+      .limit(1);
+
+    return row ?? null;
+  }
+
+  // 살아있는(안 썼고 폐기 안 된) 토큰일 때만 사용 처리. 바뀐 행이 있으면 true.
+  // markCodeUsed 와 같은 원리: 동시에 두 요청이 와도 하나만 성공한다
+  async markRefreshTokenUsed(tokenHash: string): Promise<boolean> {
+    const [row] = await this.db
+      .update(oidcRefreshTokens)
+      .set({ usedAt: new Date(), revoked: true })
+      .where(
+        and(
+          eq(oidcRefreshTokens.tokenHash, tokenHash),
+          eq(oidcRefreshTokens.revoked, false),
+          isNull(oidcRefreshTokens.usedAt),
+        ),
+      )
+      .returning({ tokenHash: oidcRefreshTokens.tokenHash });
+
+    return !!row;
+  }
+
+  // 같은 로그인에서 나온 토큰 전부 폐기 (재사용 감지 시)
+  async revokeRefreshTokenFamily(familyId: string) {
+    await this.db
+      .update(oidcRefreshTokens)
+      .set({ revoked: true })
+      .where(eq(oidcRefreshTokens.familyId, familyId));
   }
 
   async findCodeByHash(
@@ -84,7 +126,7 @@ export class OidcRepository {
   // 아직 안 쓴 code 일 때만 used_at 을 채운다. 바뀐 행이 있으면 true.
   // WHERE used_at IS NULL 이라 같은 code 로 동시에 두 요청이 와도 하나만 성공한다
   async markCodeUsed(codeHash: string): Promise<boolean> {
-    const rows = await this.db
+    const [row] = await this.db
       .update(oidcAuthorizationCodes)
       .set({ usedAt: new Date() })
       .where(
@@ -95,7 +137,7 @@ export class OidcRepository {
       )
       .returning({ codeHash: oidcAuthorizationCodes.codeHash });
 
-    return rows.length > 0;
+    return !!row;
   }
 
   // ─────────────────────────────────────────
@@ -130,14 +172,26 @@ export class OidcRepository {
       });
   }
 
-  async deleteConsent(userId: string, clientId: string) {
-    await this.db
-      .delete(oidcConsents)
-      .where(
-        and(
-          eq(oidcConsents.userId, userId),
-          eq(oidcConsents.clientId, clientId),
-        ),
-      );
+  async deleteConsentAndRevokeTokens(userId: string, clientId: string) {
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(oidcRefreshTokens)
+        .set({ revoked: true })
+        .where(
+          and(
+            eq(oidcRefreshTokens.userId, userId),
+            eq(oidcRefreshTokens.clientId, clientId),
+          ),
+        );
+
+      await tx
+        .delete(oidcConsents)
+        .where(
+          and(
+            eq(oidcConsents.userId, userId),
+            eq(oidcConsents.clientId, clientId),
+          ),
+        );
+    });
   }
 }

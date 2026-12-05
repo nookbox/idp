@@ -7,7 +7,10 @@ import { ConsentBodyDto } from '../dto/consent.dto';
 import { OidcManager } from '../managers/oidc.manager';
 import { CurrentUserReader } from '../readers/current-user.reader';
 import { OidcReader } from '../readers/oidc.reader';
-import type { IssueRefreshTokenInput } from '../types/oidc.types';
+import type {
+  AccessTokenSubject,
+  IssueRefreshTokenInput,
+} from '../types/oidc.types';
 import { IssueCodeInput } from '../types/oidc.types';
 @Injectable()
 export class OidcService implements OnModuleInit {
@@ -70,12 +73,20 @@ export class OidcService implements OnModuleInit {
     return await this.manager.issueIdToken(authCode);
   }
 
-  async issueAccessToken(authCode: OidcAuthorizationCodesRow): Promise<string> {
-    return await this.manager.issueAccessToken(authCode);
+  async issueAccessToken(subject: AccessTokenSubject): Promise<string> {
+    return await this.manager.issueAccessToken(subject);
   }
 
   async issueRefreshToken(input: IssueRefreshTokenInput) {
     return await this.manager.issueRefreshToken(input);
+  }
+
+  rotateRefreshToken(
+    ctx: RequestContext,
+    refreshToken: string,
+    clientId: string,
+  ) {
+    return this.manager.rotateRefreshToken(ctx, refreshToken, clientId);
   }
 
   userInfo(accessToken: string) {

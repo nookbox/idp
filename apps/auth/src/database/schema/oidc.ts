@@ -78,6 +78,9 @@ export const oidcRefreshTokens = pgTable(
       .references(() => user.id, { onDelete: 'cascade' }),
     scope: text('scope').notNull(),
     revoked: boolean('revoked').default(false).notNull(),
+    // rotation 으로 교환된 시각. null = 아직 안 씀.
+    // revoked 만으로는 rotation 으로 교환된 시각 과 폐기로 인한 만료를 구분 못 해서 따로 둔다
+    usedAt: timestamp('used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     ...timestamps,
   },

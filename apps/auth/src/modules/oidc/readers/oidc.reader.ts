@@ -2,6 +2,7 @@ import {
   OidcAuthorizationCodesRow,
   OidcClientRow,
   OidcConsentRow,
+  OidcRefreshTokenRow,
 } from '@/database/schema';
 import { Injectable } from '@nestjs/common';
 import { webcrypto } from 'crypto';
@@ -40,6 +41,10 @@ export class OidcReader {
     codeHash: string,
   ): Promise<OidcAuthorizationCodesRow | null> {
     return this.repo.findCodeByHash(codeHash);
+  }
+
+  getRefreshTokenByHash(tokenHash: string): Promise<OidcRefreshTokenRow | null> {
+    return this.repo.findRefreshTokenByHash(tokenHash);
   }
 
   async getSigningKey(): Promise<{

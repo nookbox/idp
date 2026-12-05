@@ -217,7 +217,11 @@ export class OidcController {
       return res.status(400).json({ error: 'invalid_request' });
     }
 
-    if (grant_type && grant_type !== 'authorization_code') {
+    if (grant_type === 'refresh_token') {
+      return this.refreshTokenGrant(res, ctx, client.clientId, body);
+    }
+
+    if (grant_type !== 'authorization_code') {
       this.appLogger.warn(ctx, 'unsupported_grant_type');
 
       return res.status(400).json({ error: 'unsupported_grant_type' });
@@ -267,6 +271,42 @@ export class OidcController {
       expires_in: 15 * 60, // 15분뒤 만료
       id_token,
       refresh_token,
+    });
+  }
+
+  // grant_type=refresh_token. client 인증은 token() 에서 끝난 상태로 들어온다
+  private async refreshTokenGrant(
+    res: Response<TokenResDto | OAuthErrorRes>,
+    ctx: RequestContext,
+    clientId: string,
+    body: TokenRequestDto,
+  ) {
+    if (!body.refresh_token) {
+      this.appLogger.warn(ctx, 'invalid_request', { missing: 'refresh_token' });
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+
+    const result = await this.oidcService.rotateRefreshToken(
+      ctx,
+      body.refresh_token,
+      clientId,
+    );
+
+    if (typeof result === 'string') {
+      this.appLogger.warn(ctx, 'invalid_grant', { reason: result });
+      return res.status(400).json({ error: 'invalid_grant' });
+    }
+
+    const access_token = await this.oidcService.issueAccessToken(result.row);
+
+    // id_token 은 안 준다: refresh 응답의 id_token 은 선택(OIDC Core §12.2)이고,
+    // 주려면 원래 로그인의 auth_time 이 필요한데 refresh token 행에 없다
+    return res.json({
+      access_token,
+      token_type: 'Bearer',
+      expires_in: 15 * 60,
+      refresh_token: result.newRefreshToken,
+      scope: result.row.scope,
     });
   }
 

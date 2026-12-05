@@ -14,6 +14,13 @@ export type IssueCodeInput = {
   authTime: Date;
 };
 
+/** access token 에 필요한 값만. code 행이든 refresh token 행이든 이 모양이면 된다 */
+export type AccessTokenSubject = {
+  clientId: string;
+  userId: string;
+  scope: string;
+};
+
 /** refresh token 발급 입력. familyId 가 없으면 새 계열(code 교환), 있으면 물려받음(rotation) */
 export type IssueRefreshTokenInput = {
   clientId: string;

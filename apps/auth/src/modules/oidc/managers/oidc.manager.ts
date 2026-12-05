@@ -18,6 +18,7 @@ import { OidcReader } from '../readers/oidc.reader';
 import { OidcRepository } from '../repositories/oidc.repository';
 import {
   AccessTokenPayload,
+  AccessTokenSubject,
   IssueCodeInput,
   IssueRefreshTokenInput,
 } from '../types/oidc.types';
@@ -247,6 +248,65 @@ export class OidcManager {
   }
 
   // ─────────────────────────────────────────
+  // grant_type=refresh_token: 검증 + rotation
+  // 실패면 이유 문자열, 성공이면 옛 토큰 행 + 새 refresh token
+  // ─────────────────────────────────────────
+  async rotateRefreshToken(
+    ctx: RequestContext,
+    refreshToken: string,
+    clientId: string,
+  ) {
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(refreshToken)
+      .digest('base64url');
+
+    // 1. 존재
+    const row = await this.oidcReader.getRefreshTokenByHash(tokenHash);
+    if (!row) return 'refresh_token_not_found';
+
+    // 2. 이 토큰을 받은 client 와 지금 요청한 client 가 같은지
+    if (row.clientId !== clientId) return 'client_mismatch';
+
+    // 3. 이미 교환된 토큰이 또 옴 = 도난 신호 → 이 로그인의 토큰 전부 폐기
+    if (row.usedAt) {
+      this.appLogger.warn(ctx, 'refresh token 재사용 감지 → 계열 폐기', {
+        clientId,
+        familyId: row.familyId,
+      });
+      await this.oidcRepository.revokeRefreshTokenFamily(row.familyId);
+      return 'refresh_token_reused';
+    }
+
+    // 4. 안 썼는데 폐기됨 = 계열 폐기 등으로 이미 죽은 토큰. 거절만
+    if (row.revoked) return 'refresh_token_revoked';
+
+    // 5. 만료 = 정상 수명 끝. 거절만
+    if (row.expiresAt.getTime() <= Date.now()) return 'refresh_token_expired';
+
+    // 6. 사용 처리 (원자적). 1~5 를 동시에 통과한 다른 요청이 먼저 썼으면 0행 → 재사용으로 본다
+    const marked = await this.oidcRepository.markRefreshTokenUsed(tokenHash);
+    if (!marked) {
+      this.appLogger.warn(ctx, 'refresh token 동시 사용 감지 → 계열 폐기', {
+        clientId,
+        familyId: row.familyId,
+      });
+      await this.oidcRepository.revokeRefreshTokenFamily(row.familyId);
+      return 'refresh_token_reused';
+    }
+
+    // 7. 같은 family 로 새 토큰
+    const newRefreshToken = await this.issueRefreshToken({
+      clientId: row.clientId,
+      userId: row.userId,
+      scope: row.scope,
+      familyId: row.familyId,
+    });
+
+    return { row, newRefreshToken };
+  }
+
+  // ─────────────────────────────────────────
   // 동의 (단계 8)
   // ─────────────────────────────────────────
 
@@ -472,8 +532,8 @@ export class OidcManager {
       .sign(signingKey.privateKey);
   }
 
-  // accessToken발급
-  async issueAccessToken(authCode: OidcAuthorizationCodesRow) {
+  // accessToken발급. code 교환 때는 code 행, refresh 때는 refresh token 행이 들어온다
+  async issueAccessToken(authCode: AccessTokenSubject) {
     const signingKey = await this.oidcReader.getSigningKey();
     if (!signingKey) throw new Error('서명 키 없음');
 
@@ -532,7 +592,7 @@ export class OidcManager {
   }
 
   async revokeConsent(userId: string, clientId: string) {
-    // TODO: 여기서 이 client 의 refresh token 도 같이 폐기
-    await this.oidcRepository.deleteConsent(userId, clientId);
+    // 동의를 거두면 그 client 가 들고 있는 refresh token 도 같이 죽인다.
+    await this.oidcRepository.deleteConsentAndRevokeTokens(userId, clientId);
   }
 }
