@@ -2,20 +2,11 @@
 
 import { AUTH_URL } from '@/shared/config/auth';
 import { Checkbox } from '@/shared/ui/checkbox';
+import { ErrorAlert } from '@/shared/ui/error-alert';
 import { SubmitButton } from '@/shared/ui/submit-button';
-import { MapPin } from 'lucide-react';
 import { use, useState, useTransition } from 'react';
 
 type SearchParams = Record<string, string | string[] | undefined>;
-
-// 에러 박스 안에서 반짝이는 별 (위치·색·반짝이는 박자를 조금씩 다르게)
-const ERROR_STARS = [
-  { top: '22%', left: '10%', color: '#ffffff', delay: '0s' },
-  { top: '18%', left: '80%', color: '#ffffff', delay: '0.8s' },
-  { top: '72%', left: '90%', color: '#FFD23F', delay: '1.4s' },
-  { top: '82%', left: '55%', color: '#FF8FAB', delay: '0.4s' },
-  { top: '12%', left: '38%', color: '#3A86FF', delay: '1.9s' },
-];
 
 const SCOPE_LABELS: Record<string, string> = {
   openid: '로그인 정보 (회원 식별)',
@@ -122,32 +113,7 @@ export default function ConsentPage({
           ))}
         </ul>
 
-        {error && (
-          <div
-            // key = 문구: 문구가 바뀔 때만 박스를 새로 만들어 애니메이션 재생 (같은 에러 반복이면 가만히)
-            key={error}
-            role="alert"
-            // motion-safe: '움직임 줄이기' 설정한 사용자에겐 애니메이션 안 함
-            className="group relative mt-6 flex items-start gap-3 overflow-hidden rounded-2xl border border-dashed border-white/25 bg-white/[0.03] px-4 py-3.5 text-sm text-neutral-100 transition-colors duration-300 hover:border-white/50 hover:bg-white/[0.06] motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 motion-safe:duration-300"
-          >
-            {ERROR_STARS.map((star) => (
-              <span
-                key={`${star.top}-${star.left}`}
-                aria-hidden
-                className="absolute size-[2px] rounded-full opacity-60 motion-safe:animate-twinkle"
-                style={{
-                  top: star.top,
-                  left: star.left,
-                  backgroundColor: star.color,
-                  boxShadow: `0 0 4px ${star.color}`,
-                  animationDelay: star.delay,
-                }}
-              />
-            ))}
-            <MapPin className="relative mt-0.5 size-4 shrink-0 fill-[#E63946] text-[#E63946] drop-shadow-[0_0_6px_rgba(230,57,70,0.7)] transition-transform duration-300 group-hover:-translate-y-0.5 motion-safe:animate-pin-drop [&_circle]:fill-white [&_circle]:stroke-white" />
-            <p className="relative break-keep">{error}</p>
-          </div>
-        )}
+        <ErrorAlert message={error} />
 
         <div className="mt-10 space-y-3">
           <SubmitButton

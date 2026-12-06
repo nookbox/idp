@@ -1,4 +1,10 @@
-// ponytail: better-auth 제거로 로그인·계정 화면을 걷어냄. Phase 2 에서 직접 만든 세션으로 다시 붙인다
+import { AccountOverview } from '@/widgets/account-overview';
+
+// 계정 화면 (미로그인이면 위젯이 /login 으로 보낸다)
 export default function Home() {
-  return null;
+  return (
+    <main className="flex flex-1 items-start justify-center px-4 pt-10">
+      <AccountOverview />
+    </main>
+  );
 }

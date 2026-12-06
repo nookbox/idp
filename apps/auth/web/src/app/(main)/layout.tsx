@@ -1,3 +1,4 @@
+import { Footer } from '@/widgets/footer';
 import { Header } from '@/widgets/header';
 
 export default function MainLayout({
@@ -9,6 +10,7 @@ export default function MainLayout({
     <div className="flex min-h-dvh flex-col">
       <Header />
       {children}
+      <Footer />
     </div>
   );
 }
